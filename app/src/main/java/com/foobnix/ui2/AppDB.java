@@ -644,8 +644,13 @@ public class AppDB {
         for (int i = 0; i < columns.length; i++) {
             if (!extractionSucceeded && !basicMetadataColumns.contains(columns[i])) continue;
             if (!arguments.isEmpty()) sql.append(',');
-            sql.append(columns[i]).append("=CASE WHEN ").append(columns[i])
-                    .append(" IS ? THEN ? ELSE ").append(columns[i]).append(" END");
+            sql.append(columns[i]).append("=CASE WHEN ");
+            // getOrCreate can insert a path-only row after the scan snapshot. Discovery's
+            // INSERT OR IGNORE then leaves TITLE null instead of the expected filename.
+            if ("TITLE".equals(columns[i]) && TxtUtils.isNotEmpty(extracted.getTitle())) {
+                sql.append("TITLE IS NULL OR ");
+            }
+            sql.append(columns[i]).append(" IS ? THEN ? ELSE ").append(columns[i]).append(" END");
             arguments.add(oldValues[i]);
             arguments.add(newValues[i]);
         }
