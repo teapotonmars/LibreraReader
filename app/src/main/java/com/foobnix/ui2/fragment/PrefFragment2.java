@@ -3272,8 +3272,8 @@ public class PrefFragment2 extends UIFragment {
         List<String> paths = JsonDB.get(BookCSS.get().searchPathsJson);
         Collections.sort(paths);
         for (final String path : paths) {
-            View row = PrefDialogs.folderRow(getActivity(), searchPaths, path, accent, () -> AlertDialogs.showDialog(getActivity(),
-                    getString(R.string.remove_library_folder) + "\n\n" + path, getString(R.string.remove), () -> {
+            View row = PrefDialogs.folderRow(getActivity(), searchPaths, path, accent, () -> AlertDialogs.showFolderDialog(getActivity(),
+                    getString(R.string.remove_library_folder), path, getString(R.string.remove), () -> {
                         BookCSS.get().searchPathsJson = JsonDB.remove(BookCSS.get().searchPathsJson, path);
                         showSearchPaths();
                         saveChanges();
