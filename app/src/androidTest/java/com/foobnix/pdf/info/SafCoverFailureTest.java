@@ -8,6 +8,7 @@ import android.util.Base64;
 import androidx.core.content.FileProvider;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.RequestBuilder;
 import com.bumptech.glide.request.FutureTarget;
 import com.foobnix.dao2.FileMeta;
 import com.foobnix.model.AppProfile;
@@ -36,18 +37,28 @@ public class SafCoverFailureTest {
         AppDB.get().save(book);
         try {
             assertTrue(source.delete());
-            assertThrows(ExecutionException.class, () -> request(context, book));
+            assertThrows(ExecutionException.class, () -> request(context, IMG.getBookListCover(context, book)));
+            assertNull(IMG.getBookListCover(context, book));
+            book.setDate(1001L);
+            assertNotNull(IMG.getBookListCover(context, book));
+            book.setDate(1000L);
             writeFb2WithRedCover(source);
-            assertEquals(Color.RED, request(context, book));
+            assertEquals(Color.RED, request(context, IMG.getCoverPageWithEffect(context, book, null)));
+            // A later bind of the same unchanged list row can recover without a rescan.
+            long deadline = android.os.SystemClock.elapsedRealtime() + 7000;
+            while (IMG.getBookListCover(context, book) == null && android.os.SystemClock.elapsedRealtime() < deadline) {
+                Thread.sleep(100);
+            }
+            assertEquals(Color.RED, request(context, IMG.getBookListCover(context, book)));
         } finally {
             AppDB.get().deleteBy(book.getPath());
             source.delete();
         }
     }
 
-    private static int request(Context context, FileMeta book) throws Exception {
-        FutureTarget<Bitmap> target = IMG.getCoverPageWithEffect(context, book, null)
-                .skipMemoryCache(true).submit();
+    private static int request(Context context, RequestBuilder<Bitmap> request) throws Exception {
+        assertNotNull(request);
+        FutureTarget<Bitmap> target = request.skipMemoryCache(true).submit();
         try {
             Bitmap bitmap = target.get(10, TimeUnit.SECONDS);
             return bitmap.getPixel(bitmap.getWidth() / 2, bitmap.getHeight() / 2);
