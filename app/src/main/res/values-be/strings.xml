@@ -625,6 +625,7 @@
    <string name="go_to_the_folder">Перайсці ў тэчку</string>
    <string name="you_should_enable_allow_battery">Вы павінны ўключыць \"акумулятар\" > \"дазволіць фонавую дзейнасць\", каб слухаць у фонавым рэжыме.</string>
    <string name="use_calibre_metadata">Выкарыстоўваць calibre metadata.opf</string>
+   <string name="use_calibre_database">Выкарыстоўваць calibre metadata.db</string>
    <string name="icons_only">Толькі значкі</string>
    <string name="migration">Міграваць</string>
    <string name="please_backup1">Мы рэкамендуем стварыць рэзервовую копію (экспарт) перад міграцыяй</string>

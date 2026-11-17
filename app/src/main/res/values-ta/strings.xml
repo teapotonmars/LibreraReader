@@ -625,6 +625,7 @@
    <string name="go_to_the_folder">கோப்புறைக்குச் செல்லவும்</string>
    <string name="you_should_enable_allow_battery">நீங்கள் பின்னணியில் \"பேட்டரி பின்னணி செயல்பாட்டை அனுமதிஐ இயக்க வேண்டும்</string>
    <string name="use_calibre_metadata">Caliber metadata.opf ஐப் பயன்படுத்தவும்</string>
+   <string name="use_calibre_database">Caliber metadata.db ஐப் பயன்படுத்தவும்</string>
    <string name="icons_only">சின்னங்கள் மட்டுமே</string>
    <string name="migration">குடியேறவும்</string>
    <string name="please_backup1">இடம்பெயர்வதற்கு முன் காப்புப்பிரதி எடுக்க (ஏற்றுமதி) பரிந்துரைக்கிறோம்</string>

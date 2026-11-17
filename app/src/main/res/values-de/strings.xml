@@ -625,6 +625,7 @@
    <string name="go_to_the_folder">Gehe zu Ordner</string>
    <string name="you_should_enable_allow_battery">\"Batterie\"> \"Hintergrundaktivität zulassen\" aktivieren, um im Hintergrund zu hören</string>
    <string name="use_calibre_metadata">Calibre metadata.opf verwenden</string>
+   <string name="use_calibre_database">Calibre metadata.db verwenden</string>
    <string name="icons_only">Nur Symbole</string>
    <string name="migration">Migration</string>
    <string name="please_backup1">Wir empfehlen vor der Migration eine Sicherungskopie (Export) zu erstellen</string>

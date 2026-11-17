@@ -625,6 +625,7 @@
    <string name="go_to_the_folder">Klasöre git</string>
    <string name="you_should_enable_allow_battery">Arka planda dinlemek için \"pil\"> \"arka plan etkinliğine izin ver\" seçeneğini etkinleştirmelisiniz</string>
    <string name="use_calibre_metadata">Calibre metadata.opf kullanın</string>
+   <string name="use_calibre_database">Calibre metadata.db kullanın</string>
    <string name="icons_only">Sadece simgeler</string>
    <string name="migration">Taşıma</string>
    <string name="please_backup1">Taşımadan önce yedeklemenizi (dışa aktarmanızı) öneririz</string>

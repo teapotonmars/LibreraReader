@@ -625,6 +625,7 @@
    <string name="go_to_the_folder">Ves a la carpeta</string>
    <string name="you_should_enable_allow_battery">Hauries d\'activar \"Bateria\" > \"Permetre l\'activitat en segon pla\" per poder escoltar-ho en segon pla.</string>
    <string name="use_calibre_metadata">Utilitzar metadades del Calibre .opf</string>
+   <string name="use_calibre_database">Utilitzar metadades del Calibre .opf (metadata.db)</string>
    <string name="icons_only">Només icones</string>
    <string name="migration">Migració</string>
    <string name="please_backup1">Es recomana fer una còpia de seguretat (exportar) abans de fer migració</string>

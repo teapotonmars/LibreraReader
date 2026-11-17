@@ -625,6 +625,7 @@
    <string name="go_to_the_folder">Đi đến thư mục</string>
    <string name="you_should_enable_allow_battery">Bạn nên bật \"pin\"> \"cho phép hoạt động nền\" để nghe trong nền</string>
    <string name="use_calibre_metadata">Sử dụng siêu dữ liệu tầm cỡ.opf</string>
+   <string name="use_calibre_database">Sử dụng siêu dữ liệu tầm cỡ.opf (metadata.db)</string>
    <string name="icons_only">Chỉ các biểu tượng</string>
    <string name="migration">Di cư</string>
    <string name="please_backup1">Chúng tôi khuyên bạn nên sao lưu (xuất) lên trước khi di chuyển</string>
