@@ -162,13 +162,7 @@ public class SearchAllBooksWorker extends MessageWorker {
             });
 
 
-            // A scan that carries on keeps the library: WorkManager starts a killed scan again
-            // when the app starts, and the app cancels it at once - a run that emptied the table
-            // first lost every book read so far
-            if (!isResume) {
-                AppDB.get().deleteAllData();
-                resume.start(workId, errorID);
-            }
+            if (!isResume) resume.start(workId, errorID);
 
 
             itemsMeta.clear();
@@ -181,7 +175,12 @@ public class SearchAllBooksWorker extends MessageWorker {
                 }
                 if (ExtUtils.isExteralSD(path)) {
                     LOG.d("Search in storage: " + path);
-                    SearchCore.searchSaf(itemsMeta, getApplicationContext(), path, ExtUtils.seachExts);
+                    try {
+                        SearchCore.searchSaf(itemsMeta, getApplicationContext(), path, ExtUtils.seachExts, this::isStopped);
+                    } catch (Exception failure) {
+                        LOG.e(failure);
+                        return false;
+                    }
                     if (isStopped()) {
                         return false;
                     }
@@ -253,6 +252,7 @@ public class SearchAllBooksWorker extends MessageWorker {
             itemsMeta.addAll(AppData.get().getAllFavoriteFolders());
 
 
+            if (isStopped()) return false;
             if (isResume) {
                 // A book the stopped run read, and that has not changed since, is not read again
                 int kept = 0;
@@ -287,8 +287,9 @@ public class SearchAllBooksWorker extends MessageWorker {
                 AppDB.get().deleteByPaths(inLibrary);
                 LOG.d("SearchAllBooksWorker", "resume kept", kept, "of", itemsMeta.size(), "gone", inLibrary.size());
                 inLibrary.clear();
+            } else {
+                AppDB.get().deleteAllData();
             }
-
             AppDB.get().saveAll(itemsMeta);
 
             handler.removeCallbacks(timer);
