@@ -65,7 +65,7 @@ public class BookmarkPanel {
         pagesBookmark.getLayoutParams().width = pagesBookmark.getLayoutParams().height = SIZE;
         pagesBookmark.requestLayout();
 
-        List<AppBookmark> all = BookmarksData.get().getBookmarksByBook(dc.getCurrentBook());
+        List<AppBookmark> all = BookmarksData.get().getBookmarksByBook(dc.getBookIdentity());
         for (final AppBookmark appBookmark : all) {
 
             final int num = appBookmark.getPage(dc.getPageCount());

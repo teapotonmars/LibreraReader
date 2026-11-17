@@ -7,6 +7,7 @@ import com.foobnix.model.AppSP;
 import com.foobnix.model.AppState;
 import com.foobnix.pdf.info.AppsConfig;
 import com.foobnix.pdf.info.JsonHelper;
+import com.foobnix.pdf.info.BookCacheLeases;
 import com.foobnix.pdf.info.model.BookCSS;
 
 import net.lingala.zip4j.ZipFile;
@@ -39,7 +40,7 @@ EpubContext extends PdfContext {
     @Override
     public File getCacheFileName(String fileNameOriginal) {
         LOG.d(TAG, "getCacheFileName", fileNameOriginal, AppSP.get().hypenLang);
-        cacheFile = new File(CacheZipUtils.CACHE_BOOK_DIR, (fileNameOriginal +
+        cacheFile = new File(CacheZipUtils.CACHE_BOOK_DIR, com.foobnix.pdf.info.ExtUtils.bookCacheKey(fileNameOriginal +
                 AppState.get().isReferenceMode +
                 AppState.get().isShowPageNumbers +
                 AppState.get().isShowFooterNotesInText +
@@ -48,10 +49,10 @@ EpubContext extends PdfContext {
                 BookCSS.get().isAutoHypens +
                 AppState.get().isBionicMode +
                 AppSP.get().hypenLang +
+                AppState.get().isEnableTextReplacement +
                 AppState.get().textReplacementHash +
                 BookCSS.get().isEnableBBCode +
-                CONVERTER_VERSION)
-                .hashCode() + ".epub");
+                CONVERTER_VERSION) + ".epub");
         return cacheFile;
     }
 
@@ -112,6 +113,7 @@ EpubContext extends PdfContext {
             return null;
         }
         muPdfDocument.cacheFilename = bookPath;
+        muPdfDocument.retainSource(new File(bookPath));
 
         if (notes != null) {
             muPdfDocument.setFootNotes(notes);
@@ -121,9 +123,7 @@ EpubContext extends PdfContext {
             }
         }
 
-        Thread t = new Thread("@T openDocument") {
-            @Override
-            public void run() {
+        BookCacheLeases.startLeasedThread("@T openDocument", Thread.MIN_PRIORITY, () -> {
                 try {
 
                     if (muPdfDocument.getFootNotes() == null) {
@@ -141,11 +141,7 @@ EpubContext extends PdfContext {
                 } catch (Throwable e) {
                     LOG.e(e);
                 }
-            }
-
-        };
-        t.setPriority(Thread.MIN_PRIORITY);
-        t.start();
+        }, new File(fileName), cacheFile);
 
         return muPdfDocument;
     }
