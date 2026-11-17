@@ -71,4 +71,5 @@
     <!-- The width of a value a settings row offers to change: one for every row, so the values
          stand in one column; the name beside it takes what is left and wraps there. -->
     <dimen name="pref_value_width">160dp</dimen>
+    <dimen name="wh_tts_floating_button">42dp</dimen>
 </resources>

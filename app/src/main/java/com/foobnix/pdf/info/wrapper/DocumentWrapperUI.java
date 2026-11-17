@@ -2007,7 +2007,7 @@ public class DocumentWrapperUI {
         if (ttsActivePage == null) {
             return;
         }
-        ttsActivePage.setTintColor(TintUtil.getStatusBarTextColor());
+        ttsActivePage.setTintColor(com.foobnix.pdf.info.wrapper.MagicHelper.getTintColor());
         ttsActivePage.setVisibility(TxtUtils.visibleIf(!TTSEngine.get().isShutdown() && !AppState.get().isEditMode && AppState.get().isShowTtsPageControls));
     }
 
