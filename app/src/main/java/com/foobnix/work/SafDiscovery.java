@@ -9,6 +9,7 @@ import com.foobnix.pdf.info.SafOpfRegistry;
 import com.foobnix.pdf.info.io.SearchCore;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -26,6 +27,11 @@ final class SafDiscovery {
                 throws IOException, InterruptedException;
     }
 
+    interface BatchListener {
+        void discovered(List<FileMeta> books, Map<String, SafOpfRegistry.Entry> sidecars)
+                throws IOException;
+    }
+
     static void collect(Context context, Uri root, List<FileMeta> output,
                         BooleanSupplier stopped) throws IOException, InterruptedException {
         collect(context, root, output, new HashMap<>(), stopped);
@@ -34,33 +40,56 @@ final class SafDiscovery {
     static void collect(Context context, Uri root, List<FileMeta> output,
                         Map<String, SafOpfRegistry.Entry> sidecars, BooleanSupplier stopped)
             throws IOException, InterruptedException {
+        collect(context, root, output, sidecars, stopped, (books, entries) -> {});
+    }
+
+    static void collect(Context context, Uri root, List<FileMeta> output,
+                        Map<String, SafOpfRegistry.Entry> sidecars, BooleanSupplier stopped,
+                        BatchListener listener) throws IOException, InterruptedException {
         collect(root, output, sidecars, stopped,
-                (folder, cancelled) -> SafDocuments.list(context, folder, cancelled));
+                (folder, cancelled) -> SafDocuments.list(context, folder, cancelled), listener);
     }
 
     static void collect(Uri root, List<FileMeta> output,
                         Map<String, SafOpfRegistry.Entry> sidecars,
                         BooleanSupplier stopped, DirectoryListing listing)
             throws IOException, InterruptedException {
-        walk(root, output, sidecars, stopped, new HashSet<>(), listing);
+        collect(root, output, sidecars, stopped, listing, (books, entries) -> {});
     }
 
-    private static void walk(Uri folder, List<FileMeta> output,
-                             Map<String, SafOpfRegistry.Entry> sidecars,
-                             BooleanSupplier stopped, Set<Uri> visited, DirectoryListing listing)
+    static void collect(Uri root, List<FileMeta> output,
+                        Map<String, SafOpfRegistry.Entry> sidecars,
+                        BooleanSupplier stopped, DirectoryListing listing, BatchListener listener)
             throws IOException, InterruptedException {
-        if (stopped.getAsBoolean()) throw new IOException("SAF scan cancelled");
-        if (!visited.add(SafDocumentIdentity.canonical(folder))) return;
-        List<SafDocuments.Document> children = listing.list(folder, stopped);
-        recordSidecars(children, sidecars);
-        for (SafDocuments.Document child : children) {
+        ArrayDeque<Uri> queued = new ArrayDeque<>();
+        Set<Uri> visited = new HashSet<>();
+        List<FileMeta> found = new ArrayList<>();
+        Map<String, SafOpfRegistry.Entry> foundSidecars = new HashMap<>();
+        queued.add(root);
+        visited.add(SafDocumentIdentity.canonical(root));
+        while (!queued.isEmpty()) {
             if (stopped.getAsBoolean()) throw new IOException("SAF scan cancelled");
-            if (child.directory) {
-                walk(child.uri, output, sidecars, stopped, visited, listing);
-            } else if (child.name != null && SearchCore.endWith(child.name, ExtUtils.seachExts)) {
-                output.add(child.book());
+            List<SafDocuments.Document> children = listing.list(queued.remove(), stopped);
+            Map<String, SafOpfRegistry.Entry> batchSidecars = new HashMap<>();
+            List<FileMeta> batch = new ArrayList<>();
+            recordSidecars(children, batchSidecars);
+            for (SafDocuments.Document child : children) {
+                if (stopped.getAsBoolean()) throw new IOException("SAF scan cancelled");
+                if (child.directory) {
+                    if (visited.add(SafDocumentIdentity.canonical(child.uri))) queued.add(child.uri);
+                } else if (child.name != null
+                        && SearchCore.endWith(child.name, ExtUtils.seachExts)) {
+                    batch.add(child.book());
+                }
+            }
+            if (!batch.isEmpty()) {
+                listener.discovered(batch, batchSidecars);
+                found.addAll(batch);
+                foundSidecars.putAll(batchSidecars);
             }
         }
+        output.addAll(found);
+        sidecars.putAll(foundSidecars);
     }
 
     static void recordSidecars(List<SafDocuments.Document> children,
