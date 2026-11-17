@@ -86,7 +86,12 @@ public class CheckDeletedBooksWorker extends MessageWorker {
             }
             if (ExtUtils.isExteralSD(path)) {
                 LOG.d("Worker", "Search in storage " + path);
-                SearchCore.searchSaf(localMeta, getApplicationContext(), path, ExtUtils.seachExts);
+                try {
+                    SearchCore.searchSaf(localMeta, getApplicationContext(), path, ExtUtils.seachExts, this::isStopped);
+                } catch (Exception failure) {
+                    LOG.e(failure);
+                    return false;
+                }
                 continue;
             }
             final File root = new File(path);
