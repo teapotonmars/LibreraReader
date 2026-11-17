@@ -644,6 +644,7 @@
    <string name="go_to_the_folder">フォルダに移動</string>
    <string name="you_should_enable_allow_battery">バックグラウンドで聴くには、[バッテリー]> [バックグラウンドアクティビティを許可]を有効にする必要があります</string>
    <string name="use_calibre_metadata">Calibreのmetadata.opfを使用する</string>
+   <string name="use_calibre_database">Calibreのmetadata.dbを使用する</string>
    <string name="icons_only">アイコンのみ</string>
    <string name="migration">移行</string>
    <string name="please_backup1">移行する前にバックアップ（エクスポート）することをお勧めします</string>
