@@ -86,7 +86,7 @@ public class SearchAllBooksWorker extends MessageWorker {
             });
 
 
-            AppDB.get().deleteAllData();
+
 
 
             itemsMeta.clear();
@@ -99,7 +99,12 @@ public class SearchAllBooksWorker extends MessageWorker {
                 }
                 if (ExtUtils.isExteralSD(path)) {
                     LOG.d("Search in storage: " + path);
-                    SearchCore.searchSaf(itemsMeta, getApplicationContext(), path, ExtUtils.seachExts);
+                    try {
+                        SearchCore.searchSaf(itemsMeta, getApplicationContext(), path, ExtUtils.seachExts, this::isStopped);
+                    } catch (Exception failure) {
+                        LOG.e(failure);
+                        return false;
+                    }
                     if (isStopped()) {
                         return false;
                     }
@@ -171,6 +176,8 @@ public class SearchAllBooksWorker extends MessageWorker {
             itemsMeta.addAll(AppData.get().getAllFavoriteFolders());
 
 
+            if (isStopped()) return false;
+            AppDB.get().deleteAllData();
             AppDB.get().saveAll(itemsMeta);
 
             handler.removeCallbacks(timer);
