@@ -644,6 +644,7 @@
    <string name="go_to_the_folder">Téigh go dtí an fillteán</string>
    <string name="you_should_enable_allow_battery">Ba cheart duit \"ceallraí\"> \"gníomhaíocht chúlra a cheadú\" a éisteacht sa chúlra</string>
    <string name="use_calibre_metadata">Bain úsáid as meiteashonraí den scoth</string>
+   <string name="use_calibre_database">Bain úsáid as meiteashonraí den scoth (metadata.db)</string>
    <string name="icons_only">Deilbhíní amháin</string>
    <string name="migration">Dul ar imirce</string>
    <string name="please_backup1">Molaimid duit cúltaca (easpórtáil) a dhéanamh sula dtéann tú ar imirce</string>

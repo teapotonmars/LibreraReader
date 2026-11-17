@@ -644,6 +644,7 @@
    <string name="go_to_the_folder">Перейти к папке</string>
    <string name="you_should_enable_allow_battery">Чтобы слушать аудио в фоне, в разделе \"Аккумулятор\" нужно разрешить приложению работать в соответствующем режиме</string>
    <string name="use_calibre_metadata">Использовать metadata.opf из \"Calibre\"</string>
+   <string name="use_calibre_database">Использовать metadata.db из \"Calibre\"</string>
    <string name="icons_only">Только иконки</string>
    <string name="migration">Перенос данных</string>
    <string name="please_backup1">Перед переносом данных лучше резервно скопировать (экспортировать) настройки приложения</string>

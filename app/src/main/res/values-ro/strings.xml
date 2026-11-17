@@ -644,6 +644,7 @@
    <string name="go_to_the_folder">Accesați folderul</string>
    <string name="you_should_enable_allow_battery">Ar trebui să activați „baterie”> „permiteți activității de fundal” să asculte în fundal</string>
    <string name="use_calibre_metadata">Folosiți metadate calibru.opf</string>
+   <string name="use_calibre_database">Folosiți metadate calibru.opf (metadata.db)</string>
    <string name="icons_only">Numai icoane</string>
    <string name="migration">Migrațiune</string>
    <string name="please_backup1">Vă recomandăm să faceți o copie de rezervă (export) înainte de migrare</string>
