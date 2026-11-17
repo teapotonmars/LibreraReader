@@ -13,6 +13,7 @@
             android:exported="false"
             android:label="Foliate test host"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity android:name="com.foobnix.pdf.info.ProviderActionsTestActivity" android:exported="false" />
     </application>
 
 </manifest>
