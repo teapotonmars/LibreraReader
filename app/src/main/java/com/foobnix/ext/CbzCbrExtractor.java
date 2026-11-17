@@ -145,8 +145,9 @@ public class CbzCbrExtractor {
 
             final byte[] comicInfo = readComicInfo(path);
             if (comicInfo == null || comicInfo.length == 0) {
-                EbookMeta empty = EbookMeta.Empty();
-                empty.setPagesCount(getPageCount(path));
+                int pages = getPageCount(path);
+                EbookMeta empty = pages > 0 ? EbookMeta.Empty() : EbookMeta.Failed();
+                empty.setPagesCount(pages);
                 return empty;
             }
 
@@ -246,7 +247,7 @@ public class CbzCbrExtractor {
             return ebookMeta;
         } catch (Exception e) {
             LOG.e(e);
-            return EbookMeta.Empty();
+            return EbookMeta.Failed();
         }
     }
 
