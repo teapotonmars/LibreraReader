@@ -345,15 +345,9 @@ public class ImageExtractor {
                 BrowseFragment2.sortItems(list);
                 path = list.get(0).getPath();
 
-                FileMeta fileMeta = AppDB.get().getOrCreate(root.getPath());
-                fileMeta.setFilesCount(list.size());
-
-                if(AppState.get().isHideReadBook) {
-                    fileMeta.setReadCount(ExtUtils.countReadBooks(listFiles));
-                }
-
-                AppDB.get().save(fileMeta);
-
+                AppDB.get().getOrCreate(root.getPath());
+                AppDB.get().updateFolderCounts(root.getPath(), list.size(),
+                        AppState.get().isHideReadBook ? ExtUtils.countReadBooks(listFiles) : null);
 
                 //LOG.d("Directory-Count", root.getName(), list.size(), ExtUtils.countReadBooks(listFiles));
 
@@ -380,11 +374,14 @@ public class ImageExtractor {
 
         if (fileMeta.getState() != FileMetaCore.STATE_FULL) {
 
-            FileMetaCore.get().upadteBasicMeta(fileMeta, new File(unZipPath));
-            FileMetaCore.get().udpateFullMeta(fileMeta, ebookMeta);
-
-            if (!isSafCopy) {
-                AppDB.get().save(fileMeta);
+            java.util.function.Consumer<FileMeta> readMetadata = book -> {
+                FileMetaCore.get().upadteBasicMeta(book, new File(unZipPath));
+                FileMetaCore.get().udpateFullMeta(book, ebookMeta);
+            };
+            if (isSafCopy) readMetadata.accept(fileMeta);
+            else {
+                FileMeta updated = AppDB.get().updatePreviewMetadata(path, readMetadata, !ebookMeta.isExtractionFailed());
+                if (updated != null) fileMeta = updated;
             }
         }
 
@@ -966,8 +963,9 @@ public class ImageExtractor {
                     path = f.getPath();
                 }
 
-                FileMetaCore.get().upadteBasicMeta(fileMeta, new File(path));
-                AppDB.get().update(fileMeta);
+                final File image = new File(path);
+                AppDB.get().updatePreviewMetadata(fileMeta.getPath(),
+                        book -> FileMetaCore.get().upadteBasicMeta(book, image), false);
 
                 return BaseExtractor.decodeImage(path, IMG.getImageSize());
             }
