@@ -266,7 +266,7 @@ public class FileInformationDialog {
         });
 
         TextView pathView = (TextView) dialog.findViewById(R.id.path);
-        pathView.setText(logicalPath);
+        com.foobnix.pdf.info.SafPathLabels.bindLocation(pathView, logicalPath);
 
         ((TextView) dialog.findViewById(R.id.date)).setText(fileMeta.getDateTxt());
         ((TextView) dialog.findViewById(R.id.info)).setText(fileMeta.getExt());
