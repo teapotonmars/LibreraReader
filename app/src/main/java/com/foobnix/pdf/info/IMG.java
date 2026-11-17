@@ -39,6 +39,9 @@ import com.foobnix.sys.ImageExtractor;
 import com.foobnix.sys.LibreraAppGlideModule;
 import com.foobnix.ui2.MainTabs2;
 import com.foobnix.dao2.FileMeta;
+import com.foobnix.ui2.AppDB;
+
+import java.io.File;
 
 import org.ebookdroid.BookType;
 import org.ebookdroid.ui.viewer.VerticalViewActivity;
@@ -267,26 +270,56 @@ public class IMG {
 
 
     public static RequestBuilder<Bitmap> getCoverPageWithEffect(Context context, String path, ResourceReady run) {
-        return getCoverPageWithEffect(context, path, run, "");
+        FileMeta book = ExtUtils.isExteralSD(path) ? AppDB.get().load(path) : null;
+        return getCoverPageWithEffect(context, path, run,
+                book == null ? currentSourceRevision(path) : providerRevision(book),
+                book == null ? null : book.getSafSidecarRevision());
+    }
+
+    private static String providerRevision(FileMeta book) {
+        if (book == null || book.getDate() == null || book.getDate() <= 0
+                || book.getSize() == null || book.getSize() <= 0) return null;
+        return book.getSize() + ":" + book.getDate();
+    }
+
+    static String currentSourceRevision(String path) {
+        if (!ExtUtils.isExteralSD(path)) {
+            File file = new File(path);
+            return file.length() + ":" + file.lastModified();
+        }
+        FileMeta book = AppDB.get().load(path);
+        return providerRevision(book);
+    }
+
+    static String coverCacheSignature(String url, String revision, String sidecarRevision) {
+        return url + "|" + revision + "|" + sidecarRevision + "|"
+                + AppState.get().isUseCalibreOpf + "|" + AppState.get().isBookCoverEffect
+                + "|" + TintUtil.getColorInDayNighth();
     }
 
     public static RequestBuilder<Bitmap> getCoverPageWithEffect(Context context, FileMeta book, ResourceReady run) {
-        return getCoverPageWithEffect(context, book.getPath(), run, book.getSize() + ":" + book.getDate());
+        String revision = ExtUtils.isExteralSD(book.getPath())
+                ? providerRevision(book) : currentSourceRevision(book.getPath());
+        return getCoverPageWithEffect(context, book.getPath(), run, revision, book.getSafSidecarRevision());
     }
 
     private static RequestBuilder<Bitmap> getCoverPageWithEffect(Context context, String path, ResourceReady run,
-                                                                String revision) {
+                                                                String revision, String sidecarRevision) {
         int imageSize = IMG.getImageSize();
         String url = toUrl(path, ImageExtractor.COVER_PAGE, imageSize,false);
+        // Legacy rows with no confirmed revision must not reuse an ambiguous cover key.
+        boolean unknown = ExtUtils.isExteralSD(path) && (revision == null || sidecarRevision == null);
+        if (sidecarRevision == null) sidecarRevision = "";
         return IMG.with(context)
            .asBitmap()
            .load(url)
            .priority(Priority.HIGH)
            .override(imageSize)
                 .onlyRetrieveFromCache(false)
-           .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
+           .diskCacheStrategy(unknown ? DiskCacheStrategy.NONE : DiskCacheStrategy.RESOURCE)
+           .skipMemoryCache(unknown)
            //.override(imageSize)
-              .signature(new ObjectKey(url.hashCode() + ":" + revision))
+              .signature(new ObjectKey(coverCacheSignature(url, revision, sidecarRevision)))
            .listener(new RequestListener<>() {
                @Override public boolean onLoadFailed(@Nullable GlideException e, Object model, Target<Bitmap> target,
                                                      boolean isFirstResource) {
