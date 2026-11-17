@@ -9,12 +9,39 @@ import com.foobnix.model.AppBook;
 import com.foobnix.model.AppBookmark;
 import com.foobnix.model.AppProfile;
 import com.foobnix.ui2.AppDB;
+import com.foobnix.ui2.FileMetaCore;
 import org.ebookdroid.common.settings.books.SharedBooks;
 import org.junit.Test;
 import java.util.UUID;
 import static org.junit.Assert.*;
 
 public class SafDocumentIdentityTest {
+    @Test public void canonicalSafRowInheritsPublicationDateWithFullMetadata() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        AppProfile.init(context);
+        Uri tree = DocumentsContract.buildTreeDocumentUri("publication.fixture", "books");
+        Uri alias = DocumentsContract.buildDocumentUriUsingTree(tree, UUID.randomUUID().toString());
+        String identity = SafDocumentIdentity.canonical(alias).toString();
+        FileMeta full = new FileMeta(alias.toString());
+        full.setTitle("Full metadata");
+        full.setYear(2024);
+        full.setPubDate("2024-07-08");
+        full.setState(FileMetaCore.STATE_FULL);
+        FileMeta basic = new FileMeta(identity);
+        basic.setState(FileMetaCore.STATE_BASIC);
+        try {
+            AppDB.get().saveAll(java.util.Arrays.asList(full, basic));
+            FileMeta merged = AppDB.get().getOrCreate(alias.toString());
+            assertEquals("2024-07-08", merged.getPubDate());
+            assertEquals(Integer.valueOf(2024), merged.getYear());
+            assertFalse(AppDB.get().getAll().stream()
+                    .anyMatch(row -> alias.toString().equals(row.getPath())));
+        } finally {
+            AppDB.get().deleteBy(alias.toString());
+            AppDB.get().deleteBy(identity);
+        }
+    }
+
     @Test public void overlappingTreeGrantsMergeExistingReadingState() {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         AppProfile.init(context);
