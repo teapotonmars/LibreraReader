@@ -374,6 +374,27 @@ public class AppDB {
         if (cached != null) cached.setIsRecentProgress(progress);
     }
 
+    /** Update only reading progress, preserving concurrently extracted book metadata. */
+
+
+    /** Refresh a list row only if its progress has not changed since the list was read. */
+    public FileMeta refreshReadingProgress(String path, Float previous, float progress,
+                                           Long previousTime, long time, boolean updateTime) {
+        FileMetaDao dao = fileMetaDao;
+        if (dao == null) return null;
+        if (updateTime) {
+            dao.getDatabase().execSQL("UPDATE FILE_META SET IS_RECENT_PROGRESS=?,IS_RECENT_TIME=? "
+                            + "WHERE PATH=? AND IS_RECENT_PROGRESS IS ? AND IS_RECENT_TIME IS ?",
+                    new Object[]{progress, time, path, previous, previousTime});
+        } else {
+            dao.getDatabase().execSQL("UPDATE FILE_META SET IS_RECENT_PROGRESS=? "
+                            + "WHERE PATH=? AND IS_RECENT_PROGRESS IS ?",
+                    new Object[]{progress, path, previous});
+        }
+        dao.detachAll();
+        return dao.load(path);
+    }
+
     public FileMeta getOrCreate(String path) {
         path = migrateSafIdentity(path);
         if (fileMetaDao == null) {
