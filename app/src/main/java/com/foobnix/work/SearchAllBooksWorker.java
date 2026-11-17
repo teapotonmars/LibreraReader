@@ -351,7 +351,8 @@ public class SearchAllBooksWorker extends MessageWorker {
             Tags2.updateTagsDB();
             if (isStopped()) return false;
             updateBookAnnotations();
-            return ScanOwnership.write(scanGeneration, this::isStopped, resumeState::delete);
+            return ScanOwnership.write(scanGeneration, this::isStopped,
+                    () -> { CoverWarmupWorker.run(getApplicationContext()); resumeState.delete(); });
         } finally {
             Prefs.get().remove(errorID, 0);
             handler.removeCallbacksAndMessages(null);
