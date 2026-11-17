@@ -32,7 +32,6 @@ import com.foobnix.model.Tags2;
 import com.foobnix.pdf.info.Clouds;
 import com.foobnix.pdf.info.ExtUtils;
 import com.foobnix.pdf.info.Prefs;
-import com.foobnix.pdf.info.SafDocumentIdentity;
 import com.foobnix.pdf.info.model.BookCSS;
 import com.foobnix.sys.ImageExtractor;
 import com.foobnix.ui2.AppDB;
@@ -326,17 +325,8 @@ public class SearchAllBooksWorker extends MessageWorker {
     }
 
     protected EbookMeta readSafMetadataForScan(FileMeta found) throws Exception {
-        EbookMeta comic = FileMetaCore.get().readProviderComic(getApplicationContext(),
-                Uri.parse(found.getPath()), found.getPathTxt());
-        if (comic != null) return comic;
-        Uri access = SafDocumentIdentity.readableAccess(getApplicationContext(), Uri.parse(found.getPath()));
-        File copy = CacheZipUtils.getSafScanCopy(getApplicationContext(), access.toString(), found.getPathTxt());
-        if (copy == null) throw new IOException("Cannot read " + access);
-        try {
-            return readLocalMetadata(copy);
-        } finally {
-            copy.delete();
-        }
+        return FileMetaCore.get().readProviderMetadata(getApplicationContext(), Uri.parse(found.getPath()),
+                found.getPathTxt(), CacheZipUtils.CacheDir.ZipService);
     }
 
     /** A missing or unreadable discovery cannot certify an empty metadata result. */

@@ -50,6 +50,7 @@ import static com.foobnix.pdf.info.AppsConfig.CURRENT_BITMAP_ARGB;
 @GlideModule
 public class LibreraAppGlideModule extends AppGlideModule {
 
+
     /** The last page decoded and its url, as one pair: two threads decode. */
     private static final class Last {
         final String path;
@@ -66,6 +67,12 @@ public class LibreraAppGlideModule extends AppGlideModule {
     /** The last page decoded is a whole page, and it outlives everything that shows it. */
     public static void clearCache() {
         last = null;
+    }
+
+    private static boolean isBookPage(String key) {
+        if (!key.startsWith("{")) return false;
+        com.foobnix.pdf.info.PageUrl page = com.foobnix.pdf.info.PageUrl.fromString(key);
+        return page != null && page.getPage() >= 0;
     }
 
     final static ModelLoader<String, Bitmap> modelLoader = new ModelLoader<String, Bitmap>() {
@@ -133,7 +140,7 @@ public class LibreraAppGlideModule extends AppGlideModule {
                                 bitmap = ImageExtractor.getInstance(LibreraApp.context).proccessOtherPage(s);
                                 if (bitmap == null) {
                                     LOG.d("Bitmap-test-1-cancel", bitmap, s);
-                                    callback.onDataReady(ImageExtractor.messageFileBitmap("#error null", ""));
+                                    callback.onLoadFailed(new java.io.IOException("No cover bitmap"));
                                     stream.close();
                                     return;
                                 }
@@ -148,8 +155,9 @@ public class LibreraAppGlideModule extends AppGlideModule {
 
                             LOG.d("Bitmap-test-1", bitmap, bitmap.getWidth(), bitmap.getHeight(), bitmap.getConfig());
                             callback.onDataReady(bitmap);
+                            // Cover revisions are part of Glide's signature, outside this model key.
+                            if (isBookPage(s)) last = new Last(s, bitmap);
 
-                            last = new Last(s, bitmap);
                         } else {
                             callback.onDataReady(BitmapFactory.decodeStream(stream));
                             stream.close();
@@ -157,7 +165,7 @@ public class LibreraAppGlideModule extends AppGlideModule {
                         LOG.d("LibreraAppGlideModule onDataReady", stream);
 
                     } catch (Exception e) {
-                        callback.onDataReady(ImageExtractor.messageFileBitmap("#error", ""));
+                        callback.onLoadFailed(e);
 
                         LOG.e(e);
                     }
@@ -207,17 +215,12 @@ public class LibreraAppGlideModule extends AppGlideModule {
     public class WhiteBackgroundTransformation extends BitmapTransformation {
         @Override
         protected Bitmap transform(@NonNull BitmapPool pool, @NonNull Bitmap toTransform, int outWidth, int outHeight) {
+            if (!toTransform.hasAlpha()) return toTransform;
             Bitmap result = pool.get(toTransform.getWidth(), toTransform.getHeight(), CURRENT_BITMAP_ARGB);
-
-            if(result.hasAlpha()) {
-                Canvas canvas = new Canvas(result);
-                Paint paint = new Paint();
-                canvas.drawColor(Color.WHITE);
-                canvas.drawBitmap(toTransform, 0f, 0f, paint);
-                return result;
-            }else{
-                return result;
-            }
+            Canvas canvas = new Canvas(result);
+            canvas.drawColor(Color.WHITE);
+            canvas.drawBitmap(toTransform, 0f, 0f, new Paint());
+            return result;
         }
 
         @Override
