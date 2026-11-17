@@ -13,6 +13,7 @@ import com.foobnix.android.utils.TxtUtils;
 import com.foobnix.mobi.parser.IOUtils;
 import com.foobnix.pdf.info.ExtUtils;
 import com.foobnix.pdf.info.model.BookCSS;
+import com.foobnix.pdf.info.BookCacheLeases;
 import com.foobnix.pdf.info.wrapper.MagicHelper;
 import com.foobnix.sys.ArchiveEntry;
 import com.foobnix.sys.ZipArchiveInputStream;
@@ -71,6 +72,15 @@ public class CacheZipUtils {
         CacheDir.createCacheDirs();
     }
 
+    /** Only configured app-owned locations; do not traverse unrelated image caches. */
+    public static void sweepAbandoned() {
+        for (File directory : new File[]{CACHE_BOOK_DIR, ATTACHMENTS_CACHE_DIR, CACHE_WEB, CACHE_RECENT, CACHE_TEMP}) {
+            if (directory != null) BookCacheLeases.sweepAbandoned(directory);
+        }
+        if (CacheDir.parent != null) for (CacheDir directory : CacheDir.values())
+            BookCacheLeases.sweepAbandoned(directory.getDir());
+    }
+
     public static void createAllCacheDirs() {
         if (!CACHE_BOOK_DIR.exists()) {
             CACHE_BOOK_DIR.mkdirs();
@@ -90,7 +100,7 @@ public class CacheZipUtils {
     }
 
     public static void emptyAllCacheDirs() {
-        CacheZipUtils.removeFiles(CacheZipUtils.CACHE_BOOK_DIR.listFiles());
+        pruneBookCache();
         CacheZipUtils.removeFiles(CacheZipUtils.CACHE_TEMP.listFiles());
         CacheZipUtils.removeFiles(CacheZipUtils.ATTACHMENTS_CACHE_DIR.listFiles());
         CacheZipUtils.removeFiles(CacheZipUtils.CACHE_WEB.listFiles());
@@ -266,7 +276,6 @@ public class CacheZipUtils {
         }
     }
 
-    // Every other book's copy goes; the covers' folder empties itself as each cover is read
     private static void keepOnlySafBook(File keep) {
         File[] dirs = CACHE_SAF_BOOKS.listFiles();
         if (dirs == null) {
@@ -292,7 +301,7 @@ public class CacheZipUtils {
             File[] files = CACHE_TEMP.listFiles();
             Arrays.sort(files, (f1, f2) -> Long.compare(f1.lastModified(), f2.lastModified()));
             if (files.length > 50) {
-                files[0].delete();
+                BookCacheLeases.evict(files[0]);
                 LOG.d("JavaCache save delete", files[0]);
             }
 
@@ -365,7 +374,7 @@ public class CacheZipUtils {
             }
             for (File file : files) {
                 if (file != null) {
-                    boolean result = file.delete();
+                    boolean result = BookCacheLeases.evict(file);
                     LOG.d("removeFile", file,result);
                 }
             }
@@ -388,7 +397,7 @@ public class CacheZipUtils {
 
                 if (file != null && !file.getName().startsWith(exept.getName())) {
                     if (file.isFile()) {
-                        file.delete();
+                        BookCacheLeases.evict(file);
                     }
                 }
             }
@@ -413,6 +422,24 @@ public class CacheZipUtils {
         } catch (Exception e) {
             LOG.e(e);
         }
+    }
+
+    private static final long BOOK_CACHE_SOFT_LIMIT_BYTES = 512L * 1024 * 1024;
+    public static void pruneBookCache() {
+        pruneBookCache(CACHE_BOOK_DIR, BOOK_CACHE_SOFT_LIMIT_BYTES);
+    }
+
+    static void pruneBookCache(File root, long limit) {
+        com.foobnix.pdf.info.CacheBudget.prune(root, limit, CacheZipUtils::cacheUnitKey);
+    }
+
+    static String cacheUnitKey(File file) {
+        String name = file.getName();
+        if (name.endsWith(".invalid")) return name.substring(0, name.length() - 8);
+        if (name.endsWith(".json")) return name.substring(0, name.length() - 5);
+        if (name.endsWith("-source")) return name.substring(0, name.length() - 7);
+        if (name.endsWith("-fixed.epub")) return name.substring(0, name.length() - 11);
+        return name;
     }
 
     public static Pair<Boolean, String> isSingleAndSupportEntry(String file) {
@@ -608,13 +635,7 @@ public class CacheZipUtils {
     }
 
     public static void deleteDir(File file) {
-        File[] contents = file.listFiles();
-        if (contents != null) {
-            for (File f : contents) {
-                deleteDir(f);
-            }
-        }
-        file.delete();
+        BookCacheLeases.evictTree(file);
     }
 
     public static void copyFile(File source, File dest) throws IOException {
