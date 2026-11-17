@@ -24,6 +24,7 @@ import androidx.fragment.app.FragmentActivity;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.recyclerview.widget.RecyclerView.ViewHolder;
 
+import com.bumptech.glide.RequestBuilder;
 import com.foobnix.ext.PageEstimate;
 import com.foobnix.android.utils.Apps;
 import com.foobnix.android.utils.Dips;
@@ -227,8 +228,10 @@ public class FileMetaAdapter extends AppRecycleAdapter<FileMeta, RecyclerView.Vi
             LOG.d("bindFileMetaView-1", items.get(position).getTitle());
             bindFileMetaView(holder, position);
 
-            if (AppState.get().isShowImages) {
-                IMG.getCoverPageWithEffect(holder.image.getContext(), fileMeta, null).into(holder.image);
+            RequestBuilder<Bitmap> cover = AppState.get().isShowImages
+                    ? IMG.getBookListCover(holder.image.getContext(), fileMeta) : null;
+            if (cover != null) {
+                cover.into(holder.image);
             } else {
                 com.bumptech.glide.Glide.with(holder.image.getContext()).clear(holder.image);
                 holder.image.setImageDrawable(null);

@@ -1039,7 +1039,8 @@ public abstract class UIFragment<T> extends Fragment {
 
             @Override public RequestBuilder<?> getPreloadRequestBuilder(FileMeta item) {
                 if (!AppState.get().isShowImages) return null;
-                return IMG.getCoverPageWithEffect(context, item, null).priority(Priority.NORMAL);
+                RequestBuilder<?> cover = IMG.getBookListCover(context, item);
+                return cover == null ? null : cover.priority(Priority.NORMAL);
             }
         };
         PreloadSizeProvider<FileMeta> sizes = new FixedPreloadSizeProvider<>(size, size);
