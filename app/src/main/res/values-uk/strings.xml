@@ -644,6 +644,7 @@
    <string name="go_to_the_folder">Перейти до теки</string>
    <string name="you_should_enable_allow_battery">Увімкніть \"Акумулятор\"> \"Дозволити роботу в фоні,\"  щоб слухати у фоновому режимі</string>
    <string name="use_calibre_metadata">Використовувати метаданні metadata.opf</string>
+   <string name="use_calibre_database">Використовувати метаданні metadata.db</string>
    <string name="icons_only">Тільки іконки</string>
    <string name="migration">Міграція</string>
    <string name="please_backup1">Радимо створити резервну копію (експорт) перед переміщенням</string>

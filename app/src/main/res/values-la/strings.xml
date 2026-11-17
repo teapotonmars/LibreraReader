@@ -644,6 +644,7 @@
    <string name="go_to_the_folder">Ad folder</string>
    <string name="you_should_enable_allow_battery"><![CDATA[Ut possimus \"pugna\"> <font actionem patietur \"background audire]]></string>
    <string name="use_calibre_metadata">INGENIUM usum metadata.opf</string>
+   <string name="use_calibre_database">INGENIUM usum metadata.db</string>
    <string name="icons_only">Tantum icones</string>
    <string name="migration">Migratum</string>
    <string name="please_backup1">Nos suadeo vobis tergum sursum (export) usque in conspectu migrandi</string>
