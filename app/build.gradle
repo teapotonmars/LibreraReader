@@ -402,6 +402,7 @@ dependencies {
     // Its native document and page, for the annotations PdfiumAnnots writes through PDFium
     implementation(libs.pdfiumandroid.core)
     implementation(libs.glide)
+    implementation(libs.glide.recyclerview)
     annotationProcessor(libs.glide.compiler)
 
     implementation(libs.commons.logging.api)
