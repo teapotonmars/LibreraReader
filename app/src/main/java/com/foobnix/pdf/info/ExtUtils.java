@@ -397,6 +397,14 @@ public class ExtUtils {
         return path.startsWith("content:/");
     }
 
+    public static boolean isAvailableBookSource(String path) {
+        if (path == null) return false;
+        if (isExteralSD(path)) return true;
+        if (ArchiveMemberIdentity.isIdentity(path))
+            return ArchiveMemberIdentity.sourceMayExist(path);
+        return new File(path).isFile();
+    }
+
     @TargetApi(Build.VERSION_CODES.LOLLIPOP) public static String getExtSDDisplayName(Context c, String path) {
         String id;
         Uri uri = Uri.parse(path);
