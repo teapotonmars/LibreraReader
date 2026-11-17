@@ -886,7 +886,16 @@ public abstract class UIFragment<T> extends Fragment {
         recyclerView.addOnLayoutChangeListener(onGridResize);
 
         if (mode == AppState.MODE_LIST) {
-            RecyclerView.LayoutManager mLayoutManager = new LinearLayoutManager(getActivity());
+            RecyclerView.LayoutManager mLayoutManager = new LinearLayoutManager(getActivity()) {
+                @Override
+                public void collectAdjacentPrefetchPositions(int dx, int dy, RecyclerView.State state,
+                                                             LayoutPrefetchRegistry registry) {
+                    // A book row can take most of a high-refresh frame to bind. Prioritize
+                    // the single next row after drawing, before a scroll must attach it.
+                    super.collectAdjacentPrefetchPositions(dx, dy, state,
+                            (position, distance) -> registry.addPosition(position, 0));
+                }
+            };
             recyclerView.setLayoutManager(mLayoutManager);
             searchAdapter.setAdapterType(FileMetaAdapter.ADAPTER_LIST);
             recyclerView.setAdapter(searchAdapter);
