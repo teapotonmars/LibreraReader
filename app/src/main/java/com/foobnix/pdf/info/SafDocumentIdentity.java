@@ -55,6 +55,20 @@ public final class SafDocumentIdentity {
         return new ArrayList<>(candidates);
     }
 
+    public static ParcelFileDescriptor openDescriptor(Context context, Uri identity) throws IOException {
+        IOException lastFailure = null;
+        for (Uri candidate : accessCandidates(context, identity)) {
+            try {
+                ParcelFileDescriptor descriptor = context.getContentResolver().openFileDescriptor(candidate, "r");
+                if (descriptor != null) return descriptor;
+            } catch (Exception failure) {
+                lastFailure = new IOException("Cannot open " + candidate, failure);
+            }
+        }
+        if (lastFailure != null) throw lastFailure;
+        throw new IOException("Cannot open " + identity);
+    }
+
     public static Uri readableAccess(Context context, Uri identity) throws IOException {
         IOException lastFailure = null;
         for (Uri candidate : accessCandidates(context, identity)) {

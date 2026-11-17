@@ -28,7 +28,7 @@ public class ZipContext extends PdfContext {
             String etryPath = getFileNameSalt(fileName) + pack.second;
             String path = new File(CacheDir.ZipOpen.getDir(), etryPath).getPath();
 
-            File cacheFileName = fb2Context.getCacheFileName(path + getFileNameSalt(path));
+            File cacheFileName = fb2Context.getCacheFileName(path + sourceRevisionKey(path));
             LOG.d("ZipContext", etryPath, cacheFileName.getName());
             if (cacheFileName.exists()) {
                 LOG.d("ZipContext", "FB2 cache exists");
