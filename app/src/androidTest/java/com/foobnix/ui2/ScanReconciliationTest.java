@@ -60,6 +60,40 @@ public class ScanReconciliationTest {
         }
     }
 
+    @Test public void scanFillsTitleWhenReaderCreatesRowAfterSnapshot() {
+        AppDB db = AppDB.get();
+        String path = "content://race-fixture/document/" + UUID.randomUUID();
+        String root = "content://race-fixture/tree/books";
+        try {
+            // Discovery and the new-book metadata task both expect the filename as the first title.
+            FileMeta found = new FileMeta(path);
+            found.setTitle("Discovered.epub");
+            found.setIsSearchBook(true);
+            assertNull(db.load(path));
+            db.getOrCreate(path);
+            db.updateReadingProgress(path, 0.4f);
+            db.publishDiscoveredBooks(root, Collections.singletonList(found));
+            db.reconcileCompletedScan(Collections.singletonList(found), Collections.singleton(root),
+                    Collections.singletonMap(root, Collections.singleton(path)));
+
+            FileMeta baseline = new FileMeta(path);
+            baseline.setTitle(found.getTitle());
+            baseline.setState(FileMetaCore.STATE_BASIC);
+            FileMeta extracted = new FileMeta(path);
+            extracted.setTitle("Embedded title");
+            extracted.setAuthor("Embedded author");
+            extracted.setState(FileMetaCore.STATE_FULL);
+            db.updateScannedMetadata(extracted, baseline);
+            FileMeta result = db.load(path);
+            assertEquals("Embedded title", result.getTitle());
+            assertEquals("Embedded author", result.getAuthor());
+            assertEquals(FileMetaCore.STATE_FULL, result.getState().intValue());
+            assertEquals(0.4f, result.getIsRecentProgress(), 0.0001f);
+        } finally {
+            db.deleteBy(path);
+        }
+    }
+
     @Test public void opaqueSafDocumentIdsUseCompletedRootMembershipForRemovals() {
         String root = "content://scan-fixture/tree/" + UUID.randomUUID();
         String path = "content://scan-fixture/document/opaque-" + UUID.randomUUID();
