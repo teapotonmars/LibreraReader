@@ -230,6 +230,7 @@ public class FileMetaCore {
 
         } catch (Exception e) {
             LOG.w(e);
+            ebookMeta = EbookMeta.Failed();
         }
         return ebookMeta;
 
@@ -257,6 +258,7 @@ public class FileMetaCore {
             }
         } catch (Exception e) {
             LOG.w(e);
+            return EbookMeta.Failed();
         }
         return ebookMeta;
     }
@@ -336,25 +338,49 @@ public class FileMetaCore {
             if (!PageEstimate.isEstimated(path, meta.getChild()) || ExtUtils.isExteralSD(path) || !new File(path).isFile()) {
                 continue;
             }
+            Integer pages;
             String unZipPath = path;
             if (ExtUtils.isZip(path)) {
                 CacheZipUtils.cacheLock.lock();
                 try {
                     unZipPath = CacheZipUtils.extracIfNeed(path, CacheDir.ZipApp).unZipPath;
-                    meta.setPages(PageEstimate.of(unZipPath, meta.getLang(), meta.getTitle() + " " + meta.getAuthor()));
+                    pages = PageEstimate.of(unZipPath, meta.getLang(), meta.getTitle() + " " + meta.getAuthor());
                 } finally {
                     CacheZipUtils.cacheLock.unlock();
                 }
             } else {
-                meta.setPages(PageEstimate.of(unZipPath, meta.getLang(), meta.getTitle() + " " + meta.getAuthor()));
+                pages = PageEstimate.of(unZipPath, meta.getLang(), meta.getTitle() + " " + meta.getAuthor());
             }
-            AppDB.get().update(meta);
+            AppDB.get().fillMissingPageEstimate(path, pages);
             updated++;
         }
         LOG.d("estimateMissingPages", updated);
         if (updated > 0 && AppState.get().sortBy == AppDB.SORT_BY.PAGES.getIndex()) {
             EventBus.getDefault().post(new UpdateAllFragments());
         }
+    }
+
+    /** Scan publication must not treat a parser's filename fallback as extracted metadata. */
+    public EbookMeta getEbookMetaForScan(String path, CacheDir folder) throws IOException {
+        EbookMeta result = getEbookMeta(path, folder, true);
+        if (result == null || result.isExtractionFailed())
+            throw new IOException("Book metadata extraction failed: " + path);
+        return result;
+    }
+
+    /** Read a comic in place when its provider supports the native archive reader. */
+    public EbookMeta readProviderComic(Context context, Uri uri, String displayName) {
+        if (displayName == null || !(BookType.CBZ.is(displayName) || BookType.CBR.is(displayName))) {
+            return null;
+        }
+        for (Uri access : com.foobnix.pdf.info.SafDocumentIdentity.accessCandidates(context, uri)) {
+            EbookMeta comic = CbzCbrExtractor.getBookMetaInformation(access.toString());
+            if (comic.getPagesCount() > 0) {
+                comic.setUnzipPath(displayName);
+                return complete(comic, displayName, displayName, displayName, displayName);
+            }
+        }
+        return null;
     }
 
     private EbookMeta getEbookMeta(String path, String unZipPath, String child) throws IOException {
@@ -396,6 +422,7 @@ public class FileMetaCore {
         } else if (BookType.PDF.is(unZipPath)) {
             boolean needExtractMeta = AppState.get().isAuthorTitleFromMetaPDF ? true : isNeedToExtractPDFMeta(unZipPath);
             EbookMeta local = PdfExtract.getBookMetaInformation(unZipPath);
+            if (local.isExtractionFailed()) ebookMeta.markExtractionFailed();
             if (needExtractMeta) {
                 ebookMeta.setTitle(local.getTitle());
                 ebookMeta.setAuthor(local.getAuthor());
@@ -586,16 +613,10 @@ public class FileMetaCore {
             upadteBasicMetaSaf(c, fileMeta);
         }
         String name = fileMeta.getTitle();
-        // A comic is read in place, through the provider's descriptor, without a copy
-        if (name != null && (BookType.CBZ.is(name) || BookType.CBR.is(name))) {
-            EbookMeta comic = CbzCbrExtractor.getBookMetaInformation(fileMeta.getPath());
-            if (comic.getPagesCount() > 0) {
-                udpateFullMeta(fileMeta, complete(comic, name, name, name, name));
-                if (TxtUtils.isEmpty(fileMeta.getTitle())) {
-                    fileMeta.setTitle(name);
-                }
-                return;
-            }
+        EbookMeta comic = readProviderComic(c, Uri.parse(fileMeta.getPath()), name);
+        if (comic != null) {
+            udpateFullMeta(fileMeta, comic);
+            return;
         }
         File copy = CacheZipUtils.getSafScanCopy(c, fileMeta.getPath(), fileMeta.getTitle());
         if (copy == null) {
