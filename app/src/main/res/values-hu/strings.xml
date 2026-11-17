@@ -644,6 +644,7 @@
    <string name="go_to_the_folder">Menjen a mappába</string>
    <string name="you_should_enable_allow_battery">Engedélyeznie kell az \"akkumulátor\"> \"engedélyeznie kell a háttértevékenységet\" lehetőséget, hogy meghallgassa a háttérben</string>
    <string name="use_calibre_metadata">Használja a kaliberű metadata.opf fájlt</string>
+   <string name="use_calibre_database">Használja a kaliberű metadata.db fájlt</string>
    <string name="icons_only">Csak ikonok</string>
    <string name="migration">Elvándorlás</string>
    <string name="please_backup1">Azt javasoljuk, hogy készítsen biztonsági másolatot (exportáljon) a migráció előtt</string>

@@ -644,6 +644,7 @@
    <string name="go_to_the_folder">ഫോൾഡറിലേക്ക് പോകുക</string>
    <string name="you_should_enable_allow_battery">നിങ്ങൾ പശ്ചാത്തലത്തിൽ കേൾക്കാൻ \"ബാറ്ററി\"> \"പശ്ചാത്തല പ്രവർത്തനം അനുവദിക്കുക\" പ്രാപ്തമാക്കണം</string>
    <string name="use_calibre_metadata">കാലിബർ മെറ്റാഡാറ്റ.ഓഫ് ഉപയോഗിക്കുക</string>
+   <string name="use_calibre_database">കാലിബർ മെറ്റാഡാറ്റ.ഓഫ് ഉപയോഗിക്കുക (metadata.db)</string>
    <string name="icons_only">ഐക്കണുകൾ മാത്രം</string>
    <string name="migration">മൈഗ്രേറ്റ് ചെയ്യുക</string>
    <string name="please_backup1">മൈഗ്രേറ്റ് ചെയ്യുന്നതിന് മുമ്പ് ബാക്കപ്പ് (കയറ്റുമതി) ചെയ്യാൻ ഞങ്ങൾ ശുപാർശ ചെയ്യുന്നു</string>
