@@ -141,7 +141,8 @@ public class MyPopupMenu {
 
                 final String stringRes = item.stringRes;
                 textView.setVisibility(TxtUtils.visibleIf(TxtUtils.isNotEmpty(stringRes)));
-                textView.setText(stringRes);
+                com.foobnix.pdf.info.SafPathLabels.bind(textView,
+                        item.safFolder == null ? stringRes : item.safFolder);
                 textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, item.isLabel ? 14 : 20);
                 textView.setAlpha(item.isLabel ? 0.7f : 1f);
 
@@ -850,6 +851,13 @@ public class MyPopupMenu {
     }
 
     public class Menu {
+        private String safFolder;
+
+        public Menu setSafFolder(String path) {
+            safFolder = path;
+            return this;
+        }
+
         String stringRes;
         int iconRes;
         Drawable drawable;
