@@ -1,6 +1,7 @@
 package com.foobnix.ui2;
 
 import android.content.Context;
+import android.net.Uri;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 
@@ -24,6 +25,7 @@ import com.foobnix.pdf.info.AppsConfig;
 import com.foobnix.pdf.info.Clouds;
 import com.foobnix.pdf.info.ExtUtils;
 import com.foobnix.pdf.info.R;
+import com.foobnix.pdf.info.SafDocumentIdentity;
 import com.foobnix.pdf.info.wrapper.UITab;
 import com.foobnix.ui2.adapter.FileMetaAdapter;
 import com.foobnix.ui2.fragment.SearchFragment2;
@@ -45,6 +47,7 @@ public class AppDB {
     DatabaseUpgradeHelper helper;
     String currentDB;
     private FileMetaDao fileMetaDao;
+    private boolean safAliasesMigrated;
     private DaoSession daoSession;
     private DictMetaDao dictMetaDao;
 
@@ -64,7 +67,7 @@ public class AppDB {
                 continue;
             }
 
-            if (!new File(next.getPath()).isFile()) {
+            if (!ExtUtils.isAvailableBookSource(next.getPath())) {
                 iterator.remove();
             }
         }
@@ -121,6 +124,7 @@ public class AppDB {
         daoSession = daoMaster.newSession();
 
         fileMetaDao = daoSession.getFileMetaDao();
+        safAliasesMigrated = false;
 
         // Calibre's "no date" (0101-01-01, or 0100-12-31 after a time zone) used to be kept
         // as a book published in the year 100 or 101.
@@ -246,7 +250,7 @@ public class AppDB {
         if (saf != null) {
             path = saf;
         }
-        if (!ExtUtils.isExteralSD(path) && !new File(path).isFile()) {
+        if (!ExtUtils.isAvailableBookSource(path)) {
             LOG.d("Can't add to recent, it's not a file", path);
             return;
         }
@@ -263,7 +267,7 @@ public class AppDB {
     }
 
     public void addStarFile(String path) {
-        if (!new File(path).isFile()) {
+        if (!ExtUtils.isAvailableBookSource(path)) {
             LOG.d("Can't add to recent, it's not a file", path);
             return;
         }
@@ -289,8 +293,10 @@ public class AppDB {
         fileMetaDao.update(load);
     }
 
-    public void save(FileMeta meta) {
+    public synchronized void save(FileMeta meta) {
+        com.foobnix.pdf.info.ReadingKey.remember(meta);
         fileMetaDao.save(meta);
+        invalidateLegacyMigration(Collections.singletonList(meta));
     }
 
     public long getCount() {
@@ -334,6 +340,7 @@ public class AppDB {
     }
 
     public void update(FileMeta load) {
+        com.foobnix.pdf.info.ReadingKey.remember(load);
         if (fileMetaDao != null) {
             fileMetaDao.save(load);
         }
@@ -350,10 +357,25 @@ public class AppDB {
         if (fileMetaDao == null) {
             return null;
         }
-        return fileMetaDao.load(path);
+        if (ExtUtils.isExteralSD(path))
+            path = SafDocumentIdentity.canonical(Uri.parse(path)).toString();
+        FileMeta row = fileMetaDao.load(path);
+        com.foobnix.pdf.info.ReadingKey.remember(row);
+        return row;
+    }
+
+    /** Update only reading progress, preserving concurrently extracted book metadata. */
+    public void updateReadingProgress(String path, float progress) {
+        FileMetaDao dao = fileMetaDao;
+        if (dao == null) return;
+        dao.getDatabase().execSQL("UPDATE FILE_META SET IS_RECENT_PROGRESS=? WHERE PATH=?",
+                new Object[]{progress, path});
+        FileMeta cached = dao.load(path);
+        if (cached != null) cached.setIsRecentProgress(progress);
     }
 
     public FileMeta getOrCreate(String path) {
+        path = migrateSafIdentity(path);
         if (fileMetaDao == null) {
             FileMeta fileMeta = new FileMeta(path);
             fileMeta.setPages(200);
@@ -381,7 +403,103 @@ public class AppDB {
             load.setState(FileMetaCore.STATE_NONE);
         }
 
+        com.foobnix.pdf.info.ReadingKey.remember(load);
         return load;
+    }
+
+    /** Merge old grant-bearing rows into the grant-neutral document key on first use. */
+    public synchronized String migrateSafIdentity(String path) {
+        if (!ExtUtils.isExteralSD(path)) return path;
+        String identity = SafDocumentIdentity.canonical(Uri.parse(path)).toString();
+        if (fileMetaDao == null) return identity;
+        if (!safAliasesMigrated) migrateAllSafRows();
+        return identity;
+    }
+
+    /** Migrate all legacy grant-bearing rows before scan snapshots or membership decisions. */
+    public synchronized void migrateAllSafRows() {
+        if (fileMetaDao == null) return;
+        List<String[]> aliases = new ArrayList<>();
+        try (Cursor cursor = fileMetaDao.getDatabase().rawQuery(
+                "SELECT PATH FROM FILE_META WHERE PATH LIKE 'content:%'", null)) {
+            while (cursor.moveToNext()) {
+                String path = cursor.getString(0);
+                String identity = SafDocumentIdentity.canonical(Uri.parse(path)).toString();
+                if (!path.equals(identity)) aliases.add(new String[]{path, identity});
+            }
+        }
+        if (aliases.isEmpty()) {
+            safAliasesMigrated = true;
+            return;
+        }
+        Database db = fileMetaDao.getDatabase();
+        db.beginTransaction();
+        try {
+            for (String[] alias : aliases) migrateSafAliasRow(db, alias[0], alias[1]);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+            fileMetaDao.detachAll();
+        }
+        safAliasesMigrated = true;
+    }
+
+    private void migrateSafAliasRow(Database db, String alias, String identity) {
+        FileMeta old = fileMetaDao.load(alias);
+        if (old == null) return;
+        FileMeta current = fileMetaDao.load(identity);
+        if (current == null) {
+            fileMetaDao.deleteByKey(alias);
+            old.setPath(identity);
+            fileMetaDao.insert(old);
+        } else {
+            mergeSafAlias(current, old);
+            fileMetaDao.update(current);
+            fileMetaDao.deleteByKey(alias);
+        }
+        fileMetaDao.detachAll();
+    }
+
+    private static void mergeSafAlias(FileMeta current, FileMeta old) {
+        if (Boolean.TRUE.equals(old.getIsStar())) current.setIsStar(true);
+        if (old.getIsStarTime() != null && (current.getIsStarTime() == null
+                || old.getIsStarTime() > current.getIsStarTime()))
+            current.setIsStarTime(old.getIsStarTime());
+        if (Boolean.TRUE.equals(old.getIsRecent())) current.setIsRecent(true);
+        if (old.getIsRecentTime() != null && (current.getIsRecentTime() == null
+                || old.getIsRecentTime() > current.getIsRecentTime())) {
+            current.setIsRecentTime(old.getIsRecentTime());
+            current.setIsRecentProgress(old.getIsRecentProgress());
+        } else if (current.getIsRecentProgress() == null) {
+            current.setIsRecentProgress(old.getIsRecentProgress());
+        }
+        if (Boolean.TRUE.equals(old.getIsSearchBook())) current.setIsSearchBook(true);
+        if (current.getTag() == null) current.setTag(old.getTag());
+        if (current.getCusType() == null) current.setCusType(old.getCusType());
+        if (current.getAnnotation() == null) current.setAnnotation(old.getAnnotation());
+        if (current.getState() == null || old.getState() != null
+                && old.getState() > current.getState()) {
+            current.setTitle(old.getTitle());
+            current.setAuthor(old.getAuthor());
+            current.setSequence(old.getSequence());
+            current.setGenre(old.getGenre());
+            current.setChild(old.getChild());
+            current.setSIndex(old.getSIndex());
+            current.setExt(old.getExt());
+            current.setSize(old.getSize());
+            current.setDate(old.getDate());
+            current.setDateTxt(old.getDateTxt());
+            current.setSizeTxt(old.getSizeTxt());
+            current.setPathTxt(old.getPathTxt());
+            current.setLang(old.getLang());
+            current.setPages(old.getPages());
+            current.setKeyword(old.getKeyword());
+            current.setYear(old.getYear());
+            current.setPublisher(old.getPublisher());
+            current.setIsbn(old.getIsbn());
+            current.setParentPath(old.getParentPath());
+            current.setState(old.getState());
+        }
     }
 
     public void clearSession() {
@@ -393,7 +511,17 @@ public class AppDB {
         }
     }
 
-    public void saveAll(List<FileMeta> list) {
+    private void invalidateLegacyMigration(List<FileMeta> books) {
+        for (FileMeta book : books) {
+            String path = book.getPath();
+            if (ExtUtils.isExteralSD(path) && !path.equals(SafDocumentIdentity.canonical(Uri.parse(path)).toString())) {
+                safAliasesMigrated = false;
+                break;
+            }
+        }
+    }
+
+    public synchronized void saveAll(List<FileMeta> list) {
         if (fileMetaDao == null) {
             return;
         }
@@ -401,6 +529,7 @@ public class AppDB {
         long time = System.currentTimeMillis();
         LOG.d("Save all begin");
         fileMetaDao.insertOrReplaceInTx(list, true);
+        invalidateLegacyMigration(list);
         long end = System.currentTimeMillis() - time;
         LOG.d("Save all end", end / 1000, list.size());
     }
