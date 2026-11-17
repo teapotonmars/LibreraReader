@@ -625,6 +625,7 @@
    <string name="go_to_the_folder">Vai alla cartella</string>
    <string name="you_should_enable_allow_battery">Dovresti abilitare \"batteria\"> \"consenti attività in background\" per ascoltare in background</string>
    <string name="use_calibre_metadata">Usa calibre metadata.opf</string>
+   <string name="use_calibre_database">Usa calibre metadata.db</string>
    <string name="icons_only">Solo icone</string>
    <string name="migration">Migrazione</string>
    <string name="please_backup1">Ti consigliamo di eseguire il backup (esportazione) prima di migrare</string>

@@ -625,6 +625,7 @@
    <string name="go_to_the_folder">Přejděte do složky</string>
    <string name="you_should_enable_allow_battery">Měli byste povolit \"baterii\" > \"povolit aktivitu na pozadí\" pro poslech na pozadí</string>
    <string name="use_calibre_metadata">Použijte Calibre metadata.opf</string>
+   <string name="use_calibre_database">Použijte Calibre metadata.db</string>
    <string name="icons_only">Pouze ikony</string>
    <string name="migration">Migrace</string>
    <string name="please_backup1">Doporučujeme před migrací zálohovat (exportovat)</string>

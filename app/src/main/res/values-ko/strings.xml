@@ -625,6 +625,7 @@
    <string name="go_to_the_folder">폴더로 이동</string>
    <string name="you_should_enable_allow_battery">\"배터리\"> \"백그라운드 활동 허용\"을 활성화하여야 백그라운드 재생이 가능합니다.</string>
    <string name="use_calibre_metadata">캘리버 메타 데이터를 사용하십시오.</string>
+   <string name="use_calibre_database">캘리버 메타 데이터를 사용하십시오. (metadata.db)</string>
    <string name="icons_only">아이콘 만</string>
    <string name="migration">마이그레이션</string>
    <string name="please_backup1">마이그레이션하기 전에 백업 (내보내기)을 권장합니다</string>
