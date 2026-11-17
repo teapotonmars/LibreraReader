@@ -48,8 +48,8 @@ import java.util.zip.ZipOutputStream;
 @RunWith(AndroidJUnit4.class)
 public class EpubReconversionDeviceTest {
 
-    /** A date no conversion writes, so a converted file that keeps it was not written again. */
-    private static final long STAMP = 1_000_000_000_000L;
+    // Retention may touch the access timestamp. A replaced conversion has a new inode.
+    private android.os.ParcelFileDescriptor originalConversion;
 
     private File book;
     private boolean hyphensBefore;
@@ -94,7 +94,8 @@ public class EpubReconversionDeviceTest {
     }
 
     @After
-    public void tearDown() {
+    public void tearDown() throws Exception {
+        if (originalConversion != null) originalConversion.close();
         BookCSS.get().isAutoHypens = hyphensBefore;
         AppSP.get().hypenLang = langBefore;
         AppState.get().epubEngine = engineBefore;
@@ -193,18 +194,24 @@ public class EpubReconversionDeviceTest {
         open();
         final File converted = convertedFile();
         assertTrue("the book was converted: " + converted, converted.isFile());
-        assertTrue(converted.setLastModified(STAMP));
+        try {
+            if (originalConversion != null) originalConversion.close();
+            originalConversion = android.os.ParcelFileDescriptor.open(converted, android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+        } catch (java.io.IOException e) { throw new AssertionError(e); }
         return converted;
     }
 
     /** Whether the converted copy now named by the settings is the one stamped, untouched. */
     private boolean reused(final File stamped) {
         final File now = convertedFile();
-        return now.equals(stamped) && now.isFile() && now.lastModified() == STAMP;
+        try {
+            return now.equals(stamped) && now.isFile() && android.system.Os.stat(now.getPath()).st_ino
+                    == android.system.Os.fstat(originalConversion.getFileDescriptor()).st_ino;
+        } catch (android.system.ErrnoException e) { throw new AssertionError(e); }
     }
 
     private File convertedFile() {
-        return new EpubContext().getCacheFileName(book.getPath() + AbstractCodecContext.getFileNameSalt(book.getPath()));
+        return new EpubContext().getCacheFileName(book.getPath() + AbstractCodecContext.sourceRevisionKey(book.getPath()));
     }
 
     /** What restarting the reader does with the book: a fresh context opening it. */

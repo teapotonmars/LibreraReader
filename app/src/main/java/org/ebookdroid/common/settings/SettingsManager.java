@@ -12,6 +12,11 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 public class SettingsManager {
 
+    public static AppBook getBookSettings(android.content.Intent intent, String localPath) {
+        String identity = com.foobnix.pdf.info.ExtUtils.recentPathFromIntent(intent, localPath);
+        return getBookSettings(identity);
+    }
+
     static final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
     private volatile static AppBook current;
     static ListenerProxy listeners = new ListenerProxy(IBookSettingsChangeListener.class);

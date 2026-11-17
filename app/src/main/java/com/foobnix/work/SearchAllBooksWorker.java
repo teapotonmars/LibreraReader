@@ -32,7 +32,7 @@ import com.foobnix.pdf.info.Clouds;
 import com.foobnix.pdf.info.ExtUtils;
 import com.foobnix.pdf.info.IMG;
 import com.foobnix.pdf.info.Prefs;
-import com.foobnix.pdf.info.SafDocumentIdentity;
+import com.foobnix.pdf.info.SafFileLink;
 import com.foobnix.pdf.info.io.SearchCore;
 import com.foobnix.pdf.info.model.BookCSS;
 import com.foobnix.sys.ImageExtractor;
@@ -282,13 +282,9 @@ public class SearchAllBooksWorker extends MessageWorker {
     }
 
     protected EbookMeta readSafMetadataForScan(FileMeta found) throws Exception {
-        Uri access = SafDocumentIdentity.readableAccess(getApplicationContext(), Uri.parse(found.getPath()));
-        File copy = CacheZipUtils.getSafScanCopy(getApplicationContext(), access.toString(), found.getPathTxt());
-        if (copy == null) throw new IOException("Cannot read " + access);
-        try {
-            return readLocalMetadata(copy);
-        } finally {
-            copy.delete();
+        try (SafFileLink link = new SafFileLink(getApplicationContext(),
+                Uri.parse(found.getPath()), found.getPathTxt())) {
+            return readLocalMetadata(link.file);
         }
     }
 
