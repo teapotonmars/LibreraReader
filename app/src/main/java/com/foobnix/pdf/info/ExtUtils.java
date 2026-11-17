@@ -363,7 +363,10 @@ public class ExtUtils {
                         new Handler(Looper.getMainLooper()).post(() ->
                                 ZipDialog.extractAsyncProccess(a, entry, staged,
                                         () -> BookCacheLeases.cancelReservation(staged), false, source));
-                    } catch (Exception failure) { LOG.e(failure); }
+                    } catch (Exception failure) {
+                        LOG.e(failure);
+                        showSafOpenFailure(a, entry);
+                    }
                 }, "Reopen archive member").start();
             } else {
                 ZipDialog.extractAsyncProccess(a, entry, new File(source), null, false, source);
@@ -386,13 +389,19 @@ public class ExtUtils {
                     mainHandler.post(() -> openLocalFile(a, cachedFile, originalSafUri));
                 } catch (Exception e) {
                     LOG.e(e);
-                    mainHandler.post(() -> Toast.makeText(a, R.string.incorrect_value, Toast.LENGTH_SHORT).show());
+                    showSafOpenFailure(a, displayName);
                 }
             }).start();
             return;
         }
 
         openLocalFile(a, new File(meta.getPath()), null);
+    }
+
+    private static void showSafOpenFailure(Activity activity, String name) {
+        String label = TxtUtils.isEmpty(name) ? activity.getString(R.string.book) : name;
+        activity.runOnUiThread(() -> Toast.makeText(activity,
+                activity.getString(R.string.saf_book_open_failed, label), Toast.LENGTH_LONG).show());
     }
 
     public static BookCacheLeases.LeasedFile openProviderPageSource(Context context, Uri uri, String name)
