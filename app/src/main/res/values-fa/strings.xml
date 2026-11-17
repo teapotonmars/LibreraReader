@@ -644,6 +644,7 @@
    <string name="go_to_the_folder">به پوشه بروید</string>
    <string name="you_should_enable_allow_battery">شما باید \"باتری\"> \"فعالیت پس زمینه\" را فعال کنید تا در پس زمینه گوش کند</string>
    <string name="use_calibre_metadata">از metadata.opf کالیبر استفاده کنید</string>
+   <string name="use_calibre_database">از metadata.db کالیبر استفاده کنید</string>
    <string name="icons_only">فقط آیکون ها</string>
    <string name="migration">مهاجرت</string>
    <string name="please_backup1">توصیه می کنیم قبل از مهاجرت از نسخه پشتیبان تهیه (صادرات) خودداری کنید</string>

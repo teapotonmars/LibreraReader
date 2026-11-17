@@ -644,6 +644,7 @@
    <string name="go_to_the_folder">ไปที่โฟลเดอร์</string>
    <string name="you_should_enable_allow_battery">คุณควรเปิดใช้งาน \"แบตเตอรี่\"> \"อนุญาตกิจกรรมพื้นหลัง\" เพื่อฟังในพื้นหลัง</string>
    <string name="use_calibre_metadata">ใช้ความสามารถ metadata.opf</string>
+   <string name="use_calibre_database">ใช้ความสามารถ metadata.db</string>
    <string name="icons_only">ไอคอนเท่านั้น</string>
    <string name="migration">การโยกย้าย</string>
    <string name="please_backup1">เราขอแนะนำให้คุณสำรอง (ส่งออก) ก่อนทำการโอนย้าย</string>
