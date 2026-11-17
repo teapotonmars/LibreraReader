@@ -4,35 +4,26 @@ import android.speech.tts.TextToSpeech;
 
 import com.foobnix.android.utils.TxtUtils;
 
-import java.text.BreakIterator;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
-
-/** Relates the carried text's length to the range offsets reported for one utterance. */
+/** Tags the speech segment that crosses the physical page boundary. */
 final class SpeechPageTurn {
-    private static final AtomicLong nextId = new AtomicLong();
+    interface Output {
+        void speak(String text, int mode, String signal, int start);
+    }
 
-    private final String id = "page-turn-" + nextId.incrementAndGet();
     private final int boundary;
-    private final Runnable turn;
-    private final Map<String, Integer> speechStarts = new ConcurrentHashMap<>();
-    private volatile String originalId;
-    private volatile int offset;
-    private volatile boolean split;
+    private String crossingSignal;
+    private int offset;
     private boolean turned;
 
-    SpeechPageTurn(int boundary, Runnable turn) {
+    SpeechPageTurn(int boundary) {
         this.boundary = boundary;
-        this.turn = turn;
     }
 
-    void speak(TextToSpeech voice, String text, int mode, HashMap<String, String> params, int start) {
-        speak(voice, text, mode, params, start, -1);
+    void speak(String text, int mode, String signal, int start, Output output) {
+        speak(text, mode, signal, start, -1, output);
     }
 
-    void speakWithoutPauses(TextToSpeech voice, String markedText, HashMap<String, String> params) {
+    void speakWithoutPauses(String markedText, int mode, String signal, Output output) {
         StringBuilder spoken = new StringBuilder(markedText.length());
         int sentenceEnd = -1;
         for (String part : markedText.split(TxtUtils.TTS_PAUSE, -1)) {
@@ -40,58 +31,31 @@ final class SpeechPageTurn {
             if (sentenceEnd < 0 && spoken.length() > boundary) sentenceEnd = spoken.length();
             spoken.append(part);
         }
-        speak(voice, spoken.toString(), TextToSpeech.QUEUE_FLUSH, params, 0, sentenceEnd);
+        speak(spoken.toString(), mode, signal, 0, sentenceEnd, output);
     }
 
-    private void speak(TextToSpeech voice, String text, int mode, HashMap<String, String> params,
-                       int start, int sentenceEnd) {
-        if (originalId != null || start + text.length() <= boundary) {
-            submit(voice, text, mode, params, start);
-            return;
-        }
-        offset = Math.max(0, boundary - start);
+    private void speak(String text, int mode, String signal, int start, int sentenceEnd, Output output) {
         int end = text.length();
-        if (offset > 0 && sentenceEnd > 0) {
-            end = sentenceEnd;
-        } else if (offset > 0) {
-            // Voices without range callbacks can report completion at the end of this sentence.
-            BreakIterator sentences = BreakIterator.getSentenceInstance();
-            sentences.setText(text);
-            int next = sentences.following(offset);
-            if (next != BreakIterator.DONE) end = next;
+        String firstSignal = signal;
+        synchronized (this) {
+            if (crossingSignal == null && start + end > boundary) {
+                offset = Math.max(0, boundary - start);
+                if (offset > 0) {
+                    end = sentenceEnd > 0 ? sentenceEnd : SpeechRequest.firstSentenceEnd(text, offset);
+                }
+                if (end < text.length()) firstSignal = "Boundary" + signal;
+                crossingSignal = firstSignal;
+            }
         }
-        split = end < text.length();
-        originalId = params.get(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID);
-        HashMap<String, String> tagged = new HashMap<>(params);
-        tagged.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, id);
-        speechStarts.put(id, start);
-        voice.speak(text.substring(0, end), mode, tagged);
-        if (split) submit(voice, text.substring(end), TextToSpeech.QUEUE_ADD, params, start + end);
-    }
-
-    private void submit(TextToSpeech voice, String text, int mode, HashMap<String, String> params, int start) {
-        String utterance = id + "/" + params.get(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID);
-        speechStarts.put(utterance, start);
-        HashMap<String, String> tagged = new HashMap<>(params);
-        tagged.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utterance);
-        voice.speak(text, mode, tagged);
-    }
-
-    Integer speechStart(String utterance) {
-        return utterance == null ? null : speechStarts.get(utterance);
-    }
-
-    synchronized void progress(String utterance, int rangeEnd) {
-        if (!turned && id.equals(utterance) && rangeEnd > offset) {
-            turned = true;
-            turn.run();
+        output.speak(text.substring(0, end), mode, firstSignal, start);
+        if (end < text.length()) {
+            output.speak(text.substring(end), TextToSpeech.QUEUE_ADD, signal, start + end);
         }
     }
 
-    String signal(String utterance, boolean completed) {
-        if (utterance.startsWith(id + "/")) return utterance.substring(id.length() + 1);
-        if (!id.equals(utterance)) return utterance;
-        // Only the final chunk should advance the paragraph or complete the page.
-        return completed && split ? "Temp" : originalId;
+    synchronized boolean progress(String signal, int end) {
+        if (turned || crossingSignal == null || !crossingSignal.equals(signal) || end <= offset) return false;
+        turned = true;
+        return true;
     }
 }

@@ -16,7 +16,7 @@ public class TxtContext extends PdfContext {
 
         String extractFile = null;
         try {
-            CacheZipUtils.emptyAllCacheDirs();
+            CacheZipUtils.trimCachesOnOpen();
             if (AppState.get().isPreText) {
                 // A preformatted text is laid out as the page it was turned into, rather than
                 // going round by fb2; openReflowableHtml is where that page meets an engine
