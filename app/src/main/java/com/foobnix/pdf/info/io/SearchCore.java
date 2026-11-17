@@ -139,16 +139,10 @@ public class SearchCore {
      * What a row shows is read from the same query, because a document has no file behind it for
      * {@link FileMetaCore#upadteBasicMeta} to measure.
      */
-    public static void searchSaf(List<FileMeta> items, Context c, String treeUri, List<String> exts) {
-        if (items == null || c == null || TxtUtils.isEmpty(treeUri) || exts == null) {
-            return;
-        }
-        try {
-            Uri uri = Uri.parse(treeUri);
-            searchSaf(items, c, uri, uri, new ArrayList<>(exts), 0);
-        } catch (Exception e) {
-            LOG.e(e);
-        }
+    public static void searchSaf(List<FileMeta> items, Context c, String treeUri, List<String> exts,
+                                 java.util.function.BooleanSupplier stopped) throws Exception {
+        Uri uri = Uri.parse(treeUri);
+        searchSaf(items, c, uri, uri, exts, 0, stopped);
     }
 
     // A document tree can be deep, and a provider is free to answer with whatever it likes, so the
@@ -160,32 +154,15 @@ public class SearchCore {
                                   Uri treeUri,
                                   Uri folderUri,
                                   List<String> exts,
-                                  int depth) {
+                                  int depth, java.util.function.BooleanSupplier stopped) throws Exception {
         if (depth > SAF_MAX_DEPTH) {
-            LOG.d("find-saf-too-deep", folderUri);
-            return;
+            throw new java.io.IOException("SAF tree exceeds scan depth at " + folderUri);
         }
         Uri childrenUri = ExtUtils.getChildUri(c, folderUri);
-        if (childrenUri == null) {
-            return;
-        }
-        Cursor cursor = null;
-        try {
-            cursor = c.getContentResolver()
-                      .query(childrenUri, new String[]{ //
-                              Document.COLUMN_DISPLAY_NAME, //
-                              Document.COLUMN_DOCUMENT_ID, //
-                              Document.COLUMN_LAST_MODIFIED, //
-                              Document.COLUMN_MIME_TYPE, //
-                              Document.COLUMN_SIZE, //
-                      }, null, null, null);
-        } catch (Exception e) {
-            LOG.e(e);
-        }
-        if (cursor == null) {
-            LOG.d("find-saf-no-access", folderUri);
-            return;
-        }
+        if (childrenUri == null) throw new java.io.IOException("Cannot list " + folderUri);
+        Cursor cursor = com.foobnix.work.SafFolderQuery.query(c.getContentResolver(), childrenUri,
+                new String[]{Document.COLUMN_DISPLAY_NAME, Document.COLUMN_DOCUMENT_ID,
+                        Document.COLUMN_LAST_MODIFIED, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE}, stopped);
 
         // The whole level is read before anything is kept from it: a .nomedia among the children
         // speaks for the folder, and it can come after the books in it.
@@ -233,8 +210,6 @@ public class SearchCore {
                             .upadteBasicMetaSaf(meta, name, parseLong(size), parseLong(lastModified), parentName);
                 found.add(meta);
             }
-        } catch (Exception e) {
-            LOG.e(e);
         } finally {
             try {
                 cursor.close();
@@ -251,7 +226,7 @@ public class SearchCore {
 
         for (String documentId : folders) {
             searchSaf(items, c, treeUri, DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId), exts,
-                    depth + 1);
+                    depth + 1, stopped);
         }
     }
 
