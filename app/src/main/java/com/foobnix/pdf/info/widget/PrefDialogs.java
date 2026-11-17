@@ -97,9 +97,7 @@ public class PrefDialogs {
     }
 
     /**
-     * Adds one folder to the library paths. The root, an external SD card and a path already
-     * in the list are each refused with a word on why, so the caller only has to say where to
-     * put the folder it picked.
+     * Adds one local or persisted SAF folder to the library paths.
      *
      * @return true when the list gained the path.
      */
@@ -116,6 +114,7 @@ public class PrefDialogs {
             }
         }
         BookCSS.get().searchPathsJson = JsonDB.add(BookCSS.get().searchPathsJson, nPath);
+        BookCSS.get().save(a);
         return true;
     }
 
@@ -146,6 +145,7 @@ public class PrefDialogs {
                 folders.addView(folderRow(a, folders, path, accent, () -> AlertDialogs.showDialog(a,
                         a.getString(R.string.remove_library_folder) + "\n\n" + path, a.getString(R.string.remove), () -> {
                             BookCSS.get().searchPathsJson = JsonDB.remove(BookCSS.get().searchPathsJson, path);
+                            com.foobnix.work.SearchAllBooksWorker.deselectRoot(a, path);
                             showFolders[0].run();
                             onChanges.run();
                         }), () -> {

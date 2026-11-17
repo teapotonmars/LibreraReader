@@ -44,6 +44,7 @@ public class DatabaseUpgradeHelper extends DaoMaster.OpenHelper {
         migrations.add(new MigrationV9());
         migrations.add(new MigrationV10());
         migrations.add(new MigrationV11());
+        migrations.add(new MigrationV13());
 
         Comparator<Migration> migrationComparator = new Comparator<Migration>() {
             @Override
@@ -202,6 +203,11 @@ public class DatabaseUpgradeHelper extends DaoMaster.OpenHelper {
                  .append(") IN (").append(children).append("))");
             db.execSQL("UPDATE " + FileMetaDao.TABLENAME + " SET " + FileMetaDao.Properties.Pages.columnName + " = NULL WHERE " + where);
         }
+    }
+
+    private static class MigrationV13 implements Migration {
+        @Override public Integer getVersion() { return 13; }
+        @Override public void runMigration(Database db) { ScanTables.create(db); }
     }
 
     private interface Migration {
