@@ -1011,7 +1011,7 @@ import java.util.Map;
                             null, null, null); //
                     final boolean isDisplayAll = AppState.get().isDisplayAllFilesInFolder;
                     try {
-                        while (childCursor.moveToNext()) {
+                        while (childCursor != null && childCursor.moveToNext()) {
                             String COLUMN_DISPLAY_NAME = childCursor.getString(0);
                             String COLUMN_DOCUMENT_ID = childCursor.getString(1);
                             String COLUMN_LAST_MODIFIED = childCursor.getString(2);
@@ -1059,6 +1059,7 @@ import java.util.Map;
                                     LOG.e(e);
                                 }
                                 meta.setExt(ExtUtils.getFileExtension(COLUMN_DISPLAY_NAME));
+                                meta.setPathTxt(COLUMN_DISPLAY_NAME);
 
                                 if (BookType.FB2.is(COLUMN_DISPLAY_NAME)) {
                                     meta.setTitle(TxtUtils.encode1251(COLUMN_DISPLAY_NAME));

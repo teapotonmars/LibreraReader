@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 /** Keeps loading cursors alive until the provider has refreshed its listing. */
-public final class SafFolderQuery {
+final class SafFolderQuery {
     private static final long TIMEOUT_MS = 30_000;
 
     private SafFolderQuery() {}
@@ -25,7 +25,7 @@ public final class SafFolderQuery {
         void unobserve(ContentObserver observer);
     }
 
-    public static Cursor query(ContentResolver resolver, Uri childrenUri, String[] projection,
+    static Cursor query(ContentResolver resolver, Uri childrenUri, String[] projection,
                         BooleanSupplier stopped) throws IOException, InterruptedException {
         return query(new Source() {
             public Cursor query(Uri uri, String[] columns) {
