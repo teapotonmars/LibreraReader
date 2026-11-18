@@ -189,13 +189,17 @@ public class VerticalModeController extends DocumentController {
     public int[] getSelectionPlace(final String text) {
         final int first = ctr.getDocumentController().getFirstVisiblePage();
         final int last = ctr.getDocumentController().getLastVisiblePage();
-        for (int i = first; i < last + 1; i++) {
+        int[] place = null;
+        for (int i = first; i <= last; i++) {
             final Page page = ctr.getDocumentModel().getPageByDocIndex(i);
             if (page != null && page.selectedText != null && !page.selectedText.isEmpty()) {
-                return new int[]{i, AnnotationsFinder.occurrenceOf(page.texts, page.selectedText.get(0), text)};
+                if (place == null) {
+                    place = new int[]{i, AnnotationsFinder.occurrenceOf(page.texts, page.selectedText.get(0), text), i};
+                }
+                place[2] = i;
             }
         }
-        return null;
+        return place;
     }
 
     @Override

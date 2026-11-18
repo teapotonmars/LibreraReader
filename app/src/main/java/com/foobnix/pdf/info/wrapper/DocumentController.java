@@ -1239,7 +1239,7 @@ public abstract class DocumentController {
     /**
      * Where the selected text is.
      *
-     * @return the page, 0-based, and how many times the text comes before it on that page, or
+     * @return the page, 0-based, and how many times the text comes before it on that page, and the last selected page, or
      *         null with nothing selected
      */
     public int[] getSelectionPlace(final String text) {

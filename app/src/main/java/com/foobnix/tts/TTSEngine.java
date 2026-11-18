@@ -12,6 +12,9 @@ import android.content.pm.ResolveInfo;
 import android.media.MediaPlayer.OnCompletionListener;
 import android.provider.Settings;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.TextToSpeech.EngineInfo;
 import android.speech.tts.TextToSpeech.OnInitListener;
@@ -30,6 +33,7 @@ import com.foobnix.mobi.parser.MobiParserIS;
 import com.foobnix.model.AppBookmark;
 import com.foobnix.model.AppSP;
 import com.foobnix.model.AppState;
+import com.foobnix.pdf.info.AppsConfig;
 import com.foobnix.pdf.info.BookmarksData;
 import com.foobnix.pdf.info.R;
 import com.foobnix.pdf.info.model.BookCSS;
@@ -39,6 +43,7 @@ import com.github.axet.lamejni.Lame;
 
 import com.foobnix.LibreraApp;
 
+import org.ebookdroid.core.codec.CodecDocument;
 import org.greenrobot.eventbus.EventBus;
 
 import java.io.BufferedInputStream;
@@ -378,6 +383,35 @@ public class TTSEngine {
 
     @TargetApi(Build.VERSION_CODES.LOLLIPOP) public void speek(final String text) {
         speek(text, false, new SpeechRequest(0), () -> {});
+    }
+
+    /** Speak only the popup's text, even if the user has edited it or a rule has replaced a word. */
+    public void speakSelection(DocumentController controller, View origin, String selected, String text) {
+        stop();
+        if (TxtUtils.isEmpty(text)) return;
+        int[] place = controller.getSelectionPlace(selected);
+        int page = controller.getCurentPageFirst1() - 1;
+        final int[] range = place != null ? place : new int[]{page, -1, page};
+        CodecDocument doc = controller.getCodecDocument();
+        final SpeechRequest preparing = new SpeechRequest(0);
+        synchronized (helpObject) {
+            currentRequest = preparing;
+        }
+        AppsConfig.executorService.execute(() -> {
+            if (!owns(preparing)) return;
+            CharSequence speech = SpeechEmphasis.forSelection(doc, range, selected, text);
+            new Handler(Looper.getMainLooper()).post(() -> {
+                synchronized (helpObject) {
+                    // Stop, another tap, or ordinary book playback can supersede this lookup.
+                    if (!owns(preparing)) return;
+                    if (!origin.isAttachedToWindow()) {
+                        currentRequest = null;
+                        return;
+                    }
+                    speek(text, false, new SpeechRequest(0, speech), () -> {});
+                }
+            });
+        });
     }
 
     void speek(String text, boolean continuing, SpeechRequest request, Runnable failure) {

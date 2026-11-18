@@ -8,6 +8,9 @@ import android.text.style.StyleSpan;
 
 import androidx.recyclerview.widget.DiffUtil;
 import com.foobnix.android.utils.TxtUtils;
+import com.foobnix.android.utils.LOG;
+import org.ebookdroid.core.codec.CodecDocument;
+import org.ebookdroid.core.codec.CodecPage;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -22,8 +25,7 @@ final class SpeechEmphasis {
     private static final String PAUSE_SPACES = TxtUtils.TTS_PAUSE.replaceAll(".", " ");
 
     static CharSequence fromHtml(String html) {
-        String markup = html.replace("<em>", "<i>").replace("</em>", "</i>")
-                .replace("<strong>", "<b>").replace("</strong>", "</b>");
+        String markup = normalizeTags(html);
         String clean = TxtUtils.replaceHTMLforTTS(markup);
         // If a pronunciation rule throws, TxtUtils returns the source HTML.
         if (clean == markup && (markup.contains("<i>") || markup.contains("<b>"))) {
@@ -33,6 +35,44 @@ final class SpeechEmphasis {
     }
 
     static CharSequence apply(String html, String spoken) {
+        return apply(html, spoken, null, 0);
+    }
+
+    private static String normalizeTags(String html) {
+        return html.replace("<em>", "<i>").replace("</em>", "</i>")
+                .replace("<strong>", "<b>").replace("</strong>", "</b>");
+    }
+
+    static CharSequence forSelection(CodecDocument doc, int[] place, String selected, String spoken) {
+        if (doc == null || selected == null || place[0] < 0) return spoken;
+        StringBuilder pages = new StringBuilder();
+        try {
+            for (int i = place[0]; i <= place[2]; i++) {
+                if (doc.isRecycled()) return spoken;
+                // Own this page handle; the reader may still be drawing its cached handle.
+                CodecPage page = doc.getPageInner(i);
+                if (page == null) return spoken;
+                try {
+                    String markup = page.getSpeechHTML();
+                    if (markup == null) return spoken;
+                    pages.append(markup).append(' ');
+                } finally {
+                    page.recycle();
+                }
+            }
+            return forSelection(pages.toString(), selected, place[1], spoken);
+        } catch (RuntimeException unavailable) {
+            LOG.e(unavailable);
+            return spoken;
+        }
+    }
+
+    static CharSequence forSelection(String html, String selected, int occurrence, String spoken) {
+        if (selected == null || selected.isEmpty()) return spoken;
+        return apply(normalizeTags(html), spoken, selected, occurrence);
+    }
+
+    private static CharSequence apply(String html, String spoken, String selected, int occurrence) {
         if (!html.contains("<i>") && !html.contains("<b>")) return spoken;
         StringBuilder source = new StringBuilder();
         int[] styles = new int[html.length()];
@@ -56,9 +96,15 @@ final class SpeechEmphasis {
         source.append(html, last, html.length());
         java.util.Arrays.fill(styles, offset, source.length(),
                 (italic > 0 ? Typeface.ITALIC : 0) | (bold > 0 ? Typeface.BOLD : 0));
-        List<Word> before = words(source);
+        Matcher sourceWords = WORD.matcher(source);
+        if (selected != null) {
+            int[] range = TxtUtils.selectionRange(source.toString(), selected, occurrence);
+            if (range == null) return spoken;
+            sourceWords.region(range[0], range[1]);
+        }
+        List<Word> before = words(sourceWords);
         // Mask the pause marker without changing offsets in the normalized page.
-        List<Word> after = words(spoken.replace(TxtUtils.TTS_PAUSE, PAUSE_SPACES));
+        List<Word> after = words(WORD.matcher(spoken.replace(TxtUtils.TTS_PAUSE, PAUSE_SPACES)));
         DiffUtil.DiffResult alignment = DiffUtil.calculateDiff(new DiffUtil.Callback() {
             public int getOldListSize() { return before.size(); }
             public int getNewListSize() { return after.size(); }
@@ -101,9 +147,8 @@ final class SpeechEmphasis {
         Word(Matcher m) { value = m.group(); start = m.start(); end = m.end(); }
     }
 
-    private static List<Word> words(CharSequence text) {
+    private static List<Word> words(Matcher m) {
         List<Word> words = new ArrayList<>();
-        Matcher m = WORD.matcher(text);
         while (m.find()) words.add(new Word(m));
         return words;
     }
