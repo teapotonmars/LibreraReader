@@ -599,6 +599,7 @@ public class AppState {
     public volatile float ttsPitch = 1.0f;
     @IgnoreHashCode public boolean ttsReadBySentences = true;
     @IgnoreHashCode public boolean ttsPauseAfterParagraph = false;
+    @IgnoreHashCode public boolean ttsPreserveEmphasis = true;
     @IgnoreHashCode public boolean isTTSHighlightReading = true;
     @IgnoreHashCode public String ttsSentecesDivs = TTS_PUNCUATIONS;
     @IgnoreHashCode public boolean ttsTunnOnLastWord = false;
