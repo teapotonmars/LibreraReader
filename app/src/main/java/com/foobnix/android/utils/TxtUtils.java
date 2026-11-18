@@ -468,8 +468,19 @@ public class TxtUtils {
      * @param occurrence how many of them to pass over; when there are not that many, the first
      */
     public static int indexOfLetters(String text, String words, int occurrence) {
+        int[] range = letterRange(text, words, occurrence, true);
+        return range == null ? -1 : range[0];
+    }
+
+    /** Exact occurrence in renderer text, ignoring punctuation and layout whitespace.
+     * A selection without a known occurrence must be unique on the supplied pages. */
+    public static int[] selectionRange(String text, String words, int occurrence) {
+        return letterRange(text, words, occurrence, false);
+    }
+
+    private static int[] letterRange(String text, String words, int occurrence, boolean fallbackToFirst) {
         if (text == null || words == null) {
-            return -1;
+            return null;
         }
         final StringBuilder letters = new StringBuilder(text.length());
         final int[] index = new int[text.length()];
@@ -482,17 +493,20 @@ public class TxtUtils {
         }
         final String wanted = lettersOf(words);
         if (wanted.isEmpty()) {
-            return -1;
+            return null;
         }
         int found = letters.indexOf(wanted);
         final int first = found;
         for (int i = 0; i < occurrence && found >= 0; i++) {
             found = letters.indexOf(wanted, found + 1);
         }
-        if (found < 0) {
+        if (found < 0 && fallbackToFirst) {
             found = first;
         }
-        return found < 0 ? -1 : index[found];
+        if (found < 0 || (!fallbackToFirst && occurrence < 0 && letters.indexOf(wanted, found + 1) >= 0)) {
+            return null;
+        }
+        return new int[]{index[found], index[found + wanted.length() - 1] + 1};
     }
 
     /** A text as {@link #indexOfLetters} compares it: its letters and digits, in lower case. */

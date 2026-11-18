@@ -892,7 +892,8 @@ public abstract class HorizontalModeController extends DocumentController {
         }
         final TextWord first = words.get(0);
         final int page = docPageOf(currentPage, first.number);
-        return new int[]{page, AnnotationsFinder.occurrenceOf(PageImageState.get().pagesText.get(page), first, text)};
+        return new int[]{page, AnnotationsFinder.occurrenceOf(PageImageState.get().pagesText.get(page), first, text),
+                docPageOf(currentPage, words.get(words.size() - 1).number)};
     }
 
     /**
