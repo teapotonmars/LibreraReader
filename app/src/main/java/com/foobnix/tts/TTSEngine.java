@@ -404,6 +404,10 @@ public class TTSEngine {
     public void speakSelection(DocumentController controller, View origin, String selected, String text) {
         stop();
         if (TxtUtils.isEmpty(text)) return;
+        if (!AppState.get().ttsPreserveEmphasis) {
+            speek(text);
+            return;
+        }
         int[] place = controller.getSelectionPlace(selected);
         int page = controller.getCurentPageFirst1() - 1;
         final int[] range = place != null ? place : new int[]{page, -1, page};
