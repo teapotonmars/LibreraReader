@@ -510,7 +510,7 @@ const collectText = () => {
         const block = blockOf(node)
         let entry = seen.get(block)
         if (!entry) {
-            entry = { text: '', size: 0 }
+            entry = { text: '', speech: '', size: 0 }
             seen.set(block, entry)
             blocks.push(entry)
             try {
@@ -545,10 +545,21 @@ const collectText = () => {
             i = end
         }
         entry.text += piece
+        if (piece) {
+            const element = node.parentElement
+            const style = doc.defaultView.getComputedStyle(element)
+            const italic = element.closest('em, i') || /italic|oblique/.test(style.fontStyle)
+            const bold = element.closest('strong, b') || parseInt(style.fontWeight, 10) >= 600
+            let spoken = escapeHtml(readable(piece))
+            if (italic) spoken = '<i>' + spoken + '</i>'
+            if (bold) spoken = '<b>' + spoken + '</b>'
+            entry.speech += spoken
+        }
     }
     range.detach && range.detach()
 
     let html = ''
+    let speechHtml = ''
     let plain = ''
     for (const block of blocks) {
         const text = readable(block.text).replace(/\s+/g, ' ').trim()
@@ -560,9 +571,11 @@ const collectText = () => {
         if (heading) html += '<pause>'
         html += '<p>' + escapeHtml(text) + ' </p>\n'
         if (heading) html += '<pause>\n'
+        speechHtml += (heading ? '<pause>' : '') + '<p>' + block.speech.replace(/\s+/g, ' ').trim()
+            + ' </p>\n' + (heading ? '<pause>\n' : '')
         plain += text + ' '
     }
-    return { html, text: plain.trim() }
+    return { html, speechHtml, text: plain.trim() }
 }
 
 /**

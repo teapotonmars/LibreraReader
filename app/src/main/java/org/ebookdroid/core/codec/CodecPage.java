@@ -55,6 +55,8 @@ public interface CodecPage {
 
     String getPageHTML();
 
+    default String getSpeechHTML() { return getPageHTML(); }
+
     String getPageHTMLWithImages();
 
     int getCharCount();

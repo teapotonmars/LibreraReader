@@ -21,9 +21,27 @@ final class SpeechRequest {
 
     private final Map<String, Utterance> utterances = new ConcurrentHashMap<>();
     final int pageBoundary;
+    final android.text.Spanned styledText;
+    int spokenBoundary;
+    boolean googleEmphasis;
+    private final Map<String, EmphasizedUtterance> markedUtterances = new ConcurrentHashMap<>();
+
+    void registerMarkup(String signal, EmphasizedUtterance markup) {
+        markedUtterances.put(signal, markup);
+    }
+
+    int rangeBase(String signal, int start, int end) {
+        EmphasizedUtterance markup = markedUtterances.get(signal);
+        return markup == null ? 0 : markup.rangeBase(start, end);
+    }
 
     SpeechRequest(int pageBoundary) {
+        this(pageBoundary, null);
+    }
+
+    SpeechRequest(int pageBoundary, CharSequence text) {
         this.pageBoundary = pageBoundary;
+        styledText = SpeechEmphasis.withoutPauses(text);
     }
 
     String id(String signal) { return prefix + signal; }
