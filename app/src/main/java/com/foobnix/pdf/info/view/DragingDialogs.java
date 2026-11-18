@@ -1949,21 +1949,19 @@ public class DragingDialogs {
 
                 view.findViewById(R.id.readTTS).setOnClickListener(new OnClickListener() {
                     @Override public void onClick(View v) {
-                        TTSEngine.get().stop();
 
                         String text = editText.getText().toString().trim();
                         text = TxtUtils.replaceHTMLforTTS(text);
                         text = text.replace(TxtUtils.TTS_PAUSE, "");
 
-                        TTSEngine.get().speek(text);
+                        TTSEngine.get().speakSelection(controller, v, selectedText, text);
                         Toast.makeText(controller.getActivity(), text, Toast.LENGTH_SHORT).show();
                     }
                 });
                 view.findViewById(R.id.readTTS).setOnLongClickListener(new OnLongClickListener() {
                     @Override public boolean onLongClick(View v) {
-                        TTSEngine.get().stop();
                         String text = editText.getText().toString().trim();
-                        TTSEngine.get().speek(text);
+                        TTSEngine.get().speakSelection(controller, v, selectedText, text);
                         Toast.makeText(controller.getActivity(), text, Toast.LENGTH_SHORT).show();
                         return true;
                     }
