@@ -242,6 +242,12 @@
         </LinearLayout>
 
         <CheckBox
+            android:id="@+id/ttsPreserveEmphasis"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/tts_preserve_emphasis" />
+
+        <CheckBox
             android:id="@+id/ttsReadBySentences"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

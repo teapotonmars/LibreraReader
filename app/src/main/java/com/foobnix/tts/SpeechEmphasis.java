@@ -24,14 +24,14 @@ final class SpeechEmphasis {
 
     private static final String PAUSE_SPACES = TxtUtils.TTS_PAUSE.replaceAll(".", " ");
 
-    static CharSequence fromHtml(String html) {
+    static CharSequence fromHtml(String html, boolean preserveEmphasis) {
         String markup = normalizeTags(html);
         String clean = TxtUtils.replaceHTMLforTTS(markup);
         // If a pronunciation rule throws, TxtUtils returns the source HTML.
         if (clean == markup && (markup.contains("<i>") || markup.contains("<b>"))) {
             clean = markup.replace("<i>", "").replace("</i>", "").replace("<b>", "").replace("</b>", "");
         }
-        return apply(markup, clean);
+        return preserveEmphasis ? apply(markup, clean) : clean;
     }
 
     static CharSequence apply(String html, String spoken) {

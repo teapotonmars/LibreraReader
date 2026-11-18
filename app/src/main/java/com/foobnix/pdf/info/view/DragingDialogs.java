@@ -1172,6 +1172,13 @@ public class DragingDialogs {
                     }
                 });
 
+                CheckBox preserveEmphasis = view.findViewById(R.id.ttsPreserveEmphasis);
+                preserveEmphasis.setChecked(AppState.get().ttsPreserveEmphasis);
+                preserveEmphasis.setOnCheckedChangeListener((button, checked) -> {
+                    AppState.get().ttsPreserveEmphasis = checked;
+                    TTSEngine.get().stop();
+                });
+
                 CheckBox ttsHighlightReading = view.findViewById(R.id.ttsHighlightReading);
                 ttsHighlightReading.setChecked(AppState.get().isTTSHighlightReading);
                 ttsHighlightReading.setOnCheckedChangeListener((buttonView, isChecked) -> {

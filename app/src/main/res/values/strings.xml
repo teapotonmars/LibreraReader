@@ -545,6 +545,7 @@
    <string name="delete_this_bookmark_">Delete this bookmark?</string>
    <string name="zoom_in_out_with_lock_enable">Zoom in/out \"locked\" pages</string>
    <string name="show_footnotes_directly_in_text">In-text notes (instead of foot-/endnotes)</string>
+   <string name="tts_preserve_emphasis">Preserve italic and bold emphasis</string>
    <string name="read_by_sentences">A short pause after the symbol</string>
    <string name="tts_highlight_reading">Highlight the text being read</string>
    <string name="do_not_read_characters">Skip symbols:</string>
