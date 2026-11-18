@@ -83,7 +83,11 @@ public class SpeechEmphasisTest {
     }
 
     @Test public void semanticMarkupAndCarriedTextKeepThePlainOffsets() {
-        CharSequence first = SpeechEmphasis.fromHtml("<p>Why <em>are</em> they <strong>bigger</strong> now?</p>");
+        String html = "<p>Why <em>are</em> they <strong>bigger</strong> now?</p>";
+        CharSequence first = SpeechEmphasis.fromHtml(html, true);
+        CharSequence plain = SpeechEmphasis.fromHtml(html, false);
+        assertEquals(first.toString(), plain);
+        assertNull(SpeechEmphasis.withoutPauses(plain));
         Spanned styled = SpeechEmphasis.withoutPauses(first);
         assertNotNull(styled);
         int offset = styled.toString().indexOf("are");

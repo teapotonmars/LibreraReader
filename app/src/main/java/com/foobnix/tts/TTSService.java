@@ -1229,6 +1229,7 @@ import java.util.concurrent.Executors;
             activePage = pageNumber;
             AppSP.get().lastBookPage = pageNumber;
             final int request = ++playRequest;
+            final boolean preserveEmphasis = AppState.get().ttsPreserveEmphasis;
             // This copy of the book and every engine's pages are only touched here. FoliateDocument
             // answers on the main thread and makes its callers wait, so it cannot be asked from
             // there either; its page is the reader's own and stays unrecycled.
@@ -1262,7 +1263,7 @@ import java.util.concurrent.Executors;
                     // out of it now, while it still does
                     ((FoliateDocument) dc).readAhead(number);
                 }
-                final CharSequence speech = pageHTML == null ? null : SpeechEmphasis.fromHtml(pageHTML);
+                final CharSequence speech = pageHTML == null ? null : SpeechEmphasis.fromHtml(pageHTML, preserveEmphasis);
                 final TextWord[][] pageWords = words;
                 mainHandler.post(() -> {
                     if (request == playRequest) {
@@ -1418,7 +1419,8 @@ import java.util.concurrent.Executors;
             firstPart = first.toString();
         }
         boolean carried = boundary > 0;
-        SpeechRequest request = new SpeechRequest(boundary, first);
+        // A carried sentence can still have spans from before the preference changed.
+        SpeechRequest request = new SpeechRequest(boundary, AppState.get().ttsPreserveEmphasis ? first : null);
         int generation = playRequest;
         TTSEngine engine = TTSEngine.get();
         ReadingHighlight currentHighlight = ReadingHighlight.prepare(pageNumber, readingWords, pageHTML);
