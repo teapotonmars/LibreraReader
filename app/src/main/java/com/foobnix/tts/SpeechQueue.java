@@ -1,6 +1,8 @@
 package com.foobnix.tts;
 
 import android.speech.tts.TextToSpeech;
+import android.text.Spanned;
+import android.text.style.StyleSpan;
 import com.foobnix.android.utils.TxtUtils;
 import java.util.HashMap;
 
@@ -11,10 +13,8 @@ final class SpeechQueue {
         try {
             int pageBoundary = spokenLength(text.substring(0, request.pageBoundary));
             SpeechPageTurn turn = request.startPageTurn(pageBoundary);
-            SpeechPageTurn.Output output = (chunk, mode, signal, start) -> {
-                request.register(signal, pageBoundary - start, chunk.length());
-                check(tts.speak(chunk, mode, params(request, signal)));
-            };
+            SpeechPageTurn.Output output = (chunk, mode, signal, start) ->
+                    submit(tts, chunk, mode, request, signal, pageBoundary - start, start);
             if (pause > 0 && text.contains(TxtUtils.TTS_PAUSE)) {
                 if (!continuing) silence(tts, 0, TextToSpeech.QUEUE_FLUSH, request, "Temp");
                 String[] parts = text.split(TxtUtils.TTS_PAUSE);
@@ -48,6 +48,26 @@ final class SpeechQueue {
 
     static int spokenLength(String text) {
         return text.replace(TxtUtils.TTS_PAUSE, "").length();
+    }
+
+    private static void submit(TextToSpeech tts, String text, int mode, SpeechRequest request,
+                               String signal, int boundary, int start) {
+        request.register(signal, boundary, text.length());
+        if (request.styledText != null && request.styledText.getSpans(start, start + text.length(),
+                StyleSpan.class).length > 0) {
+            Spanned phrase = (Spanned) request.styledText.subSequence(start, start + text.length());
+            CharSequence input = phrase;
+            if (request.googleEmphasis) {
+                EmphasizedUtterance markup = new EmphasizedUtterance(phrase);
+                if (markup.xml.length() <= TextToSpeech.getMaxSpeechInputLength()) {
+                    input = markup.xml;
+                    request.registerMarkup(signal, markup);
+                }
+            }
+            check(tts.speak(input, mode, null, request.id(signal)));
+        } else {
+            check(tts.speak(text, mode, params(request, signal)));
+        }
     }
 
     private static void silence(TextToSpeech tts, long duration, int mode,

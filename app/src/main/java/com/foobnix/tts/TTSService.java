@@ -1206,7 +1206,7 @@ import java.util.concurrent.Executors;
         playPage(preText, pageNumber, anchor, false);
     }
 
-    private void playPage(String preText, int pageNumber, String anchor, boolean continuing) {
+    private void playPage(CharSequence preText, int pageNumber, String anchor, boolean continuing) {
         //releaseWakeLock();
         acquireWakeLock();
         mMediaSessionCompat.setActive(true);
@@ -1251,7 +1251,7 @@ import java.util.concurrent.Executors;
                 String pageHTML = null;
                 TextWord[][] words = null;
                 if (page != null) {
-                    pageHTML = page.getPageHTML();
+                    pageHTML = page.getSpeechHTML();
                     // This copy is laid out at the reader's size, so its words fall where the reader's do
                     words = page.getText();
                     if (!(dc instanceof FoliateDocument)) {
@@ -1263,7 +1263,7 @@ import java.util.concurrent.Executors;
                     // out of it now, while it still does
                     ((FoliateDocument) dc).readAhead(number);
                 }
-                final String html = pageHTML;
+                final CharSequence speech = pageHTML == null ? null : SpeechEmphasis.fromHtml(pageHTML);
                 final TextWord[][] pageWords = words;
                 mainHandler.post(() -> {
                     if (request == playRequest) {
@@ -1272,14 +1272,14 @@ import java.util.concurrent.Executors;
                         // Play after pause: the page is read from the words it was started from, or
                         // the saved paragraph counts from the top of the page and reading goes back
                         final AppSP sp = AppSP.get();
-                        if (TxtUtils.isEmpty(start) && TxtUtils.isEmpty(preText)
+                        if (TxtUtils.isEmpty(start) && android.text.TextUtils.isEmpty(preText)
                                 && number == sp.lastBookParagraphAnchorPage
                                 && TxtUtils.isNotEmpty(sp.lastBookParagraphAnchor)) {
                             start = sp.lastBookParagraphAnchor;
                             anchorOccurrence = sp.lastBookParagraphAnchorOccurrence;
                             LOG.d(TAG, "resume from", start, anchorOccurrence, "par", sp.lastBookParagraph);
                         }
-                        speakPage(preText, number, start, pageCount, html, continuing);
+                        speakPage(preText, number, start, pageCount, speech, continuing);
                     }
                 });
             });
@@ -1340,7 +1340,7 @@ import java.util.concurrent.Executors;
     /** Which of the places with the anchor's words the next page read starts from. */
     private volatile int anchorOccurrence;
 
-    private void speakPage(String preText, final int pageNumber, String anchor, int pageCount, String pageHTML, boolean continuing) {
+    private void speakPage(CharSequence preText, final int pageNumber, String anchor, int pageCount, CharSequence styled, boolean continuing) {
         activePage = pageNumber;
         AppSP.get().lastBookPage = pageNumber;
         AppSP.get().lastBookPageCount = pageCount;
@@ -1356,7 +1356,7 @@ import java.util.concurrent.Executors;
             return;
         }
 
-        if (pageHTML == null) {
+        if (styled == null) {
             EventBus.getDefault()
                     .post(new TtsStatus());
 
@@ -1364,8 +1364,7 @@ import java.util.concurrent.Executors;
             stopSelf();
             return;
         }
-        pageHTML = TxtUtils.replaceHTMLforTTS(pageHTML, AppState.get().ttsPauseAfterParagraph
-                && ExtUtils.isTextFomat(AppSP.get().lastBookPath));
+        String pageHTML = styled.toString();
 
         boolean cut = false;
         if (TxtUtils.isNotEmpty(anchor)) {
@@ -1373,7 +1372,8 @@ import java.util.concurrent.Executors;
             int indexOf = TxtUtils.indexOfLetters(pageHTML, anchor, occurrence);
             anchorOccurrence = 0;
             if (indexOf > 0) {
-                pageHTML = pageHTML.substring(indexOf);
+                styled = styled.subSequence(indexOf, styled.length());
+                pageHTML = styled.toString();
                 LOG.d("find anchor new text", pageHTML);
                 AppSP.get().lastBookParagraphAnchor = anchor;
                 AppSP.get().lastBookParagraphAnchorOccurrence = occurrence;
@@ -1402,24 +1402,24 @@ import java.util.concurrent.Executors;
         String firstPart =
                 pageNumber + 1 >= AppSP.get().lastBookPageCount || AppState.get().ttsTunnOnLastWord ? pageHTML :
                         parts[0];
-        final String secondPart =
-                pageNumber + 1 >= AppSP.get().lastBookPageCount || AppState.get().ttsTunnOnLastWord ? "" : parts[1];
-
+        CharSequence first = styled.subSequence(0, firstPart.length());
+        final CharSequence secondPart = styled.subSequence(firstPart.length(), styled.length());
         int deferredStart = SpeechQueue.spokenLength(firstPart);
         int boundary = 0;
-        if (TxtUtils.isNotEmpty(preText)) {
-            char last = preText.charAt(preText.length() - 1);
-            if (last == '-') {
-                preText = TxtUtils.replaceLast(preText, "-", "");
+        if (TxtUtils.isNotEmpty(preText.toString())) {
+            int length = preText.length();
+            if (preText.charAt(length - 1) == '-') {
+                preText = preText.subSequence(0, length - 1);
                 boundary = preText.length();
-                firstPart = preText + firstPart;
+                first = android.text.TextUtils.concat(preText, first);
             } else {
-                boundary = preText.length() + 1;
-                firstPart = preText + " " + firstPart;
+                boundary = length + 1;
+                first = android.text.TextUtils.concat(preText, " ", first);
             }
+            firstPart = first.toString();
         }
         boolean carried = boundary > 0;
-        SpeechRequest request = new SpeechRequest(boundary);
+        SpeechRequest request = new SpeechRequest(boundary, first);
         int generation = playRequest;
         TTSEngine engine = TTSEngine.get();
         ReadingHighlight currentHighlight = ReadingHighlight.prepare(pageNumber, readingWords, pageHTML);
@@ -1463,7 +1463,10 @@ import java.util.concurrent.Executors;
             }
 
             @Override public void onRangeStart(String id, int start, int end, int frame) {
-                dispatch(id, signal -> showSpeechRange(signal, start, end));
+                dispatch(id, signal -> {
+                    int base = request.rangeBase(signal, start, end);
+                    showSpeechRange(signal, base + start, base + end);
+                });
             }
 
             private void showSpeechRange(String signal, int start, int end) {
