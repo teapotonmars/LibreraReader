@@ -431,6 +431,12 @@ public class TTSEngine {
         LOG.d(TAG, "Speek s", AppState.get().ttsSpeed);
         LOG.d(TAG, "Speek AppSP.get().lastBookParagraph", AppSP.get().lastBookParagraph);
 
+        if (request.styledText != null) {
+            String selected = enginePackage != null ? enginePackage : ttsEngine.getDefaultEngine();
+            android.speech.tts.Voice voice = ttsEngine.getVoice();
+            request.googleEmphasis = "com.google.android.tts".equals(selected) && voice != null
+                    && "en-US-language".equals(voice.getName()) && !voice.isNetworkConnectionRequired();
+        }
         return SpeechQueue.enqueue(ttsEngine, text, continuing, AppState.get().ttsPauseDuration,
                 AppSP.get().lastBookParagraph, request);
     }

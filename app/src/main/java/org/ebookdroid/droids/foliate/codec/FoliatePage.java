@@ -420,6 +420,15 @@ public class FoliatePage extends AbstractCodecPage {
 
     @Override
     public String getPageHTML() {
+        return pageHtml(false);
+    }
+
+    @Override
+    public String getSpeechHTML() {
+        return pageHtml(true);
+    }
+
+    private String pageHtml(boolean speech) {
         final FoliateRenderer renderer = document.getRenderer();
         if (recycled || renderer == null || !renderer.isUsable()) {
             return "";
@@ -440,7 +449,8 @@ public class FoliatePage extends AbstractCodecPage {
             return "";
         }
         try {
-            return new JSONObject(json).optString("html", "");
+            JSONObject page = new JSONObject(json);
+            return speech && page.has("speechHtml") ? page.optString("speechHtml") : page.optString("html", "");
         } catch (Throwable e) {
             LOG.e(e);
             return "";
