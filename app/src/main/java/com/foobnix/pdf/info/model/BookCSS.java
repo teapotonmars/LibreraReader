@@ -311,6 +311,7 @@ public class BookCSS {
     }
 
     public void resetToDefault(Context c) {
+        searchPathsJson = null;
         textAlign = TEXT_ALIGN_JUSTIFY;
 
         marginTop = 9;
@@ -438,14 +439,9 @@ public class BookCSS {
 
         List<String> res = new ArrayList<>();
         for (String item : objects) {
-            if (TxtUtils.isEmpty(item)) {
-                continue;
-            }
-            // A folder added through the system's folder picker is named by a document uri, which
-            // no File can be asked about; whether it still answers is for the scan to find out.
-            if (ExtUtils.isExteralSD(item) || new File(item).isDirectory()) {
-                res.add(item);
-            }
+            if (TxtUtils.isEmpty(item)) continue;
+            // Temporary loss of access is a traversal failure, not deselection.
+            res.add(item);
         }
         return  res;
 
