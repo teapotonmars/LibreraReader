@@ -2514,7 +2514,7 @@ public class HorizontalViewActivity extends AdsFragmentActivity {
             lp.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM, statusBelow ? 0 : RelativeLayout.TRUE);
             ttsActivePage.setLayoutParams(lp);
         }
-        ttsActivePage.setTintColor(TintUtil.getStatusBarTextColor());
+        ttsActivePage.setTintColor(com.foobnix.pdf.info.wrapper.MagicHelper.getTintColor());
         ttsActivePage.setVisibility(TxtUtils.visibleIf(!TTSEngine.get().isShutdown() && !AppState.get().isEditMode && AppState.get().isShowTtsPageControls));
     }
 
