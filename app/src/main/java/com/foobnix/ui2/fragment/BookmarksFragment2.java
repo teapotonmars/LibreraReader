@@ -93,7 +93,7 @@ public class BookmarksFragment2 extends UIFragment<AppBookmark> {
 
             @Override
             public boolean onResultRecive(AppBookmark result) {
-                FileInformationDialog.showFileInfoDialog(getActivity(), new File(result.getPath()), null);
+                FileInformationDialog.showFileInfoDialog(getActivity(), com.foobnix.ui2.AppDB.get().getOrCreate(result.getPath()), null);
                 return true;
             }
         });
@@ -315,7 +315,9 @@ public class BookmarksFragment2 extends UIFragment<AppBookmark> {
             EpubEngineMenu.hintForMark(getContext(), result);
             String text = bookmarksEditSearch.getText().toString().toLowerCase(Locale.US).trim();
             if (TxtUtils.isNotEmpty(text) || AppState.get().bookmarksMode == AppState.BOOKMARK_MODE_BY_DATE) {
-                if (ExtUtils.doifFileExists(getContext(), result.getPath())) {
+                if (ExtUtils.isExteralSD(result.getPath())) {
+                    ExtUtils.openProviderBookmark(getActivity(), result);
+                } else if (ExtUtils.doifFileExists(getContext(), result.getPath())) {
                     final File file = new File(result.getPath());
                     ExtUtils.showDocumentWithoutDialog2(getActivity(), Uri.fromFile(file), result.getPercent(), null,
                                                         result.text, result.pt);
@@ -337,7 +339,7 @@ public class BookmarksFragment2 extends UIFragment<AppBookmark> {
                 BookmarksData.get().remove(result);
                 populate();
             } else {
-                ExtUtils.sendBookmarksTo(getActivity(), new File(result.getPath()));
+                ExtUtils.sendBookmarksTo(getActivity(), com.foobnix.ui2.AppDB.get().getOrCreate(result.getPath()));
             }
             return false;
         }

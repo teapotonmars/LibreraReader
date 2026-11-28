@@ -33,8 +33,13 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.Priority;
+import com.bumptech.glide.ListPreloader.PreloadModelProvider;
+import com.bumptech.glide.ListPreloader.PreloadSizeProvider;
+import com.bumptech.glide.RequestBuilder;
+import com.bumptech.glide.integration.recyclerview.RecyclerViewPreloader;
+import com.bumptech.glide.util.FixedPreloadSizeProvider;
 import com.foobnix.LibreraApp;
-import com.foobnix.android.utils.Apps;
 import com.foobnix.android.utils.Dips;
 import com.foobnix.android.utils.LOG;
 import com.foobnix.android.utils.TxtUtils;
@@ -59,6 +64,7 @@ import com.foobnix.pdf.search.activity.msg.OpenDirMessage;
 import com.foobnix.pdf.search.activity.msg.UpdateAllFragments;
 import com.foobnix.sys.TempHolder;
 import com.foobnix.ui2.MainTabs2;
+import com.foobnix.dao2.FileMeta;
 import com.foobnix.ui2.adapter.AuthorsAdapter2;
 import com.foobnix.ui2.adapter.DefaultListeners;
 import com.foobnix.ui2.adapter.FileMetaAdapter;
@@ -71,6 +77,7 @@ import org.greenrobot.eventbus.ThreadMode;
 
 import java.util.Arrays;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public abstract class UIFragment<T> extends Fragment {
@@ -86,6 +93,10 @@ public abstract class UIFragment<T> extends Fragment {
     private boolean headerPainted;
     /** A notice the tab raises in the chrome, painted with it rather than against it. */
     private final List<View> floatingNotices = new ArrayList<View>();
+    // Glide builds preload requests on the scrolling thread, including the initial batch.
+    private static final int COVER_PRELOAD_ROWS = 4;
+    private static final int MAX_PRELOAD_COVERS = 24;
+    private RecyclerViewPreloader<FileMeta> coverPreloader;
     Handler handler;
     View adFrame;
     SwipeRefreshLayout swipeRefreshLayout;
@@ -105,6 +116,11 @@ public abstract class UIFragment<T> extends Fragment {
     };
 
     volatile boolean inProgress = false;
+    private boolean fastScrolling;
+
+    protected boolean isListScrolling() {
+        return fastScrolling || recyclerView.getScrollState() != RecyclerView.SCROLL_STATE_IDLE;
+    }
 
     public abstract Pair<Integer, Integer> getNameAndIconRes();
 
@@ -117,6 +133,7 @@ public abstract class UIFragment<T> extends Fragment {
     @Override
     public void onViewCreated(View view, Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+        if (populateAgain) populate();
 
         //TxtUtils.updateAllLinks(view);
         if (AppState.get().appTheme == AppState.THEME_INK) {
@@ -132,6 +149,7 @@ public abstract class UIFragment<T> extends Fragment {
 
                 @Override
                 public void onFastScrollStop() {
+                    fastScrolling = false;
                     IMG.resumeRequests(getContext());
                     if (MainTabs2.isPullToRefreshEnable(getActivity(), swipeRefreshLayout)) {
                         if (swipeRefreshLayout != null) {
@@ -142,6 +160,7 @@ public abstract class UIFragment<T> extends Fragment {
 
                 @Override
                 public void onFastScrollStart() {
+                    fastScrolling = true;
                     IMG.pauseRequests(getContext());
                     if (swipeRefreshLayout != null) {
                         swipeRefreshLayout.setEnabled(false);
@@ -640,6 +659,16 @@ public abstract class UIFragment<T> extends Fragment {
     }
 
     @Override
+    public void onDestroyView() {
+        fastScrolling = false;
+        populateGeneration++;
+        populateAgain = true;
+        handler.removeCallbacks(showProgress);
+        detachCoverPreloader();
+        super.onDestroyView();
+    }
+
+    @Override
     public void onDestroy() {
         super.onDestroy();
         floatingHeader = null;
@@ -661,64 +690,54 @@ public abstract class UIFragment<T> extends Fragment {
         return MyProgressBar != null && MyProgressBar.getVisibility() == View.VISIBLE;
     }
 
+    private boolean populateAgain;
+    private int populateGeneration;
+    private final Runnable showProgress = () -> {
+        if (inProgress && MyProgressBar != null) MyProgressBar.setVisibility(View.VISIBLE);
+    };
+
     public void populate() {
-        if (inProgress) {
-            LOG.d("IN_PROGRESS");
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post(this::populate);
             return;
         }
-
-        final Runnable target = () -> {
-
-            if (getActivity() == null) {
-                return;
-            }
-
-            getActivity().runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    if (MyProgressBar != null) {
-                        handler.postDelayed(new Runnable() {
-
-                            @Override
-                            public void run() {
-                                MyProgressBar.setVisibility(View.VISIBLE);
-                            }
-                        }, 100);
-                    }
-                }
-            });
-
-            final List<T> result;
+        if (inProgress) {
+            populateAgain = true;
+            return;
+        }
+        if (!isAdded() || getView() == null) {
+            populateAgain = true;
+            return;
+        }
+        final int generation = ++populateGeneration;
+        inProgress = true;
+        populateAgain = false;
+        handler.postDelayed(showProgress, 100);
+        AppsConfig.executorService.submit(() -> {
+            List<T> result = null;
+            boolean succeeded = false;
             try {
-                inProgress = true;
                 result = prepareDataInBackgroundSync();
-            } finally {
+                succeeded = true;
+            } catch (Exception failure) {
+                LOG.e(failure);
+            }
+            final List<T> prepared = result;
+            final boolean ready = succeeded;
+            handler.post(() -> {
                 inProgress = false;
-
-            }
-            if (isDetached() || Apps.isDestroyedActivity(getActivity())) {
-                return;
-            }
-
-            getActivity().runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    if (isAdded()) {
-                        if (MyProgressBar != null) {
-                            handler.removeCallbacksAndMessages(null);
-                            MyProgressBar.setVisibility(View.GONE);
-                        }
-                        try {
-                            populateDataInUI(result);
-                        } catch (Exception e) {
-                            LOG.e(e);
-                        }
+                handler.removeCallbacks(showProgress);
+                if (MyProgressBar != null) MyProgressBar.setVisibility(View.GONE);
+                if (isAdded() && getView() != null && ready && !populateAgain && generation == populateGeneration) {
+                    try {
+                        populateDataInUI(prepared);
+                    } catch (Exception failure) {
+                        LOG.e(failure);
                     }
-
                 }
+                if (populateAgain) populate();
             });
-        };
-        AppsConfig.executorService.submit(target);
+        });
     }
 
     /** Width of one grid column in dp, 0 when the list is not a grid. */
@@ -751,7 +770,13 @@ public abstract class UIFragment<T> extends Fragment {
         final int num = gridColumns();
         if (grid.getSpanCount() != num) {
             // Not in the middle of the layout pass that reported the new width.
-            recyclerView.post(() -> grid.setSpanCount(num));
+            recyclerView.post(() -> {
+                if (recyclerView == null || recyclerView.getLayoutManager() != grid) return;
+                grid.setSpanCount(num);
+                if (coverPreloader != null && recyclerView.getAdapter() instanceof FileMetaAdapter) {
+                    attachCoverPreloader((FileMetaAdapter) recyclerView.getAdapter(), num);
+                }
+            });
         }
     };
 
@@ -765,16 +790,27 @@ public abstract class UIFragment<T> extends Fragment {
         if (onGridlList != null) {
             PopupHelper.updateGridOrListIcon(onGridlList, mode);
         }
+        detachCoverPreloader();
 
         gridColumnDP = 0;
         recyclerView.removeOnLayoutChangeListener(onGridResize);
         recyclerView.addOnLayoutChangeListener(onGridResize);
 
         if (mode == AppState.MODE_LIST) {
-            RecyclerView.LayoutManager mLayoutManager = new LinearLayoutManager(getActivity());
+            RecyclerView.LayoutManager mLayoutManager = new LinearLayoutManager(getActivity()) {
+                @Override
+                public void collectAdjacentPrefetchPositions(int dx, int dy, RecyclerView.State state,
+                                                             LayoutPrefetchRegistry registry) {
+                    // A book row can take most of a high-refresh frame to bind. Prioritize
+                    // the single next row after drawing, before a scroll must attach it.
+                    super.collectAdjacentPrefetchPositions(dx, dy, state,
+                            (position, distance) -> registry.addPosition(position, 0));
+                }
+            };
             recyclerView.setLayoutManager(mLayoutManager);
             searchAdapter.setAdapterType(FileMetaAdapter.ADAPTER_LIST);
             recyclerView.setAdapter(searchAdapter);
+            attachCoverPreloader(searchAdapter, 1);
 
         } else if (mode == AppState.MODE_COVERS || mode == AppState.MODE_GRID) {
             gridColumnDP = AppState.get().coverBigSize;
@@ -826,6 +862,7 @@ public abstract class UIFragment<T> extends Fragment {
             searchAdapter.setAdapterType(mode == AppState.MODE_COVERS ? FileMetaAdapter.ADAPTER_COVERS : FileMetaAdapter.ADAPTER_GRID);
             recyclerView.setLayoutManager(mGridManager);
             recyclerView.setAdapter(searchAdapter);
+            attachCoverPreloader(searchAdapter, mGridManager.getSpanCount());
 
         } else if (Arrays.asList(AppState.MODE_PUBLICATION_DATE, AppState.MODE_PUBLISHER, AppState.MODE_AUTHORS, AppState.MODE_SERIES, AppState.MODE_GENRE, AppState.MODE_USER_TAGS, AppState.MODE_KEYWORDS, AppState.MODE_LANGUAGES)
                          .contains(mode)) {
@@ -869,12 +906,54 @@ public abstract class UIFragment<T> extends Fragment {
             searchAdapter.setAdapterType(FileMetaAdapter.ADAPTER_LIST_COMPACT);
             recyclerView.setLayoutManager(mGridManager);
             recyclerView.setAdapter(searchAdapter);
+            attachCoverPreloader(searchAdapter, mGridManager.getSpanCount());
 
         }
 
         if (recyclerView instanceof FastScrollRecyclerView) {
             ((FastScrollRecyclerView) recyclerView).myConfiguration();
         }
+    }
+
+    private void detachCoverPreloader() {
+        if (coverPreloader != null && recyclerView != null) {
+            recyclerView.removeOnScrollListener(coverPreloader);
+            coverPreloader = null;
+        }
+    }
+
+    private void attachCoverPreloader(final FileMetaAdapter adapter, int columns) {
+        detachCoverPreloader();
+        if (getActivity() == null || !AppState.get().isShowImages) return;
+        final Context context = getActivity();
+        final int size = IMG.getImageSize();
+        PreloadModelProvider<FileMeta> models = new PreloadModelProvider<FileMeta>() {
+            @Override public List<FileMeta> getPreloadItems(int position) {
+                return coverPreloadItems(adapter, position);
+            }
+
+            @Override public RequestBuilder<?> getPreloadRequestBuilder(FileMeta item) {
+                if (!AppState.get().isShowImages) return null;
+                RequestBuilder<?> cover = IMG.getBookListCover(context, item);
+                return cover == null ? null : cover.priority(Priority.NORMAL);
+            }
+        };
+        PreloadSizeProvider<FileMeta> sizes = new FixedPreloadSizeProvider<>(size, size);
+        int lookAhead = Math.min(MAX_PRELOAD_COVERS, columns * COVER_PRELOAD_ROWS);
+        coverPreloader = new RecyclerViewPreloader<>(Glide.with(context), models, sizes, lookAhead);
+        recyclerView.addOnScrollListener(coverPreloader);
+    }
+
+    static List<FileMeta> coverPreloadItems(FileMetaAdapter adapter, int position) {
+        if (position < 0 || position >= adapter.getItemCount()
+                || adapter.getItemViewType(position) != FileMetaAdapter.DISPLAY_TYPE_FILE)
+            return Collections.emptyList();
+        FileMeta item = adapter.getItem(position);
+        if (item == null || TxtUtils.isEmpty(item.getPath())) return Collections.emptyList();
+        // The cover loader bypasses its caches until a SAF row has a confirmed revision.
+        if (ExtUtils.isExteralSD(item.getPath()) && item.getSafSidecarRevision() == null)
+            return Collections.emptyList();
+        return Collections.singletonList(item);
     }
 
     public boolean onKeyDown(int keyCode) {

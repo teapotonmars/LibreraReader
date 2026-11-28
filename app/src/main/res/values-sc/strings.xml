@@ -625,6 +625,7 @@
    <string name="go_to_the_folder">Bae a sa cartella</string>
    <string name="you_should_enable_allow_battery">Dias dèpere abilitare \"Bateria\" &gt; \"Permite s\'atividade in s\'isfundu\" pro ascurtare in s\'isfundu</string>
    <string name="use_calibre_metadata">Imprea su metadata.opf de Calibre</string>
+   <string name="use_calibre_database">Imprea su metadata.db de Calibre</string>
    <string name="icons_only">Iconas ebbia</string>
    <string name="migration">Tràmuda</string>
    <string name="please_backup1">Ti cussigiamus de fàghere una còpia de seguresa (esportare) in antis de tramudare</string>

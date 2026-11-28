@@ -90,6 +90,7 @@ import java.util.concurrent.Executors;
 
 @TargetApi(Build.VERSION_CODES.O) public class TTSService extends MediaBrowserServiceCompat {
     public static final String EXTRA_PATH = "EXTRA_PATH";
+    public static final String EXTRA_BOOK_IDENTITY = "EXTRA_BOOK_IDENTITY";
     public static final String EXTRA_ANCHOR = "EXTRA_ANCHOR";
     public static final String EXTRA_ANCHOR_OCCURRENCE = "EXTRA_ANCHOR_OCCURRENCE";
     public static final String EXTRA_INT = "INT";
@@ -109,8 +110,8 @@ import java.util.concurrent.Executors;
 
     private static volatile MediaSessionCompat sessionRef;
     private static volatile TTSService serviceRef;
-
     volatile String activeBookPath;
+    volatile String activeBookIdentity;
 
     enum ReaderTtsAction { START_BOOK, PAUSE, RESUME }
 
@@ -364,9 +365,9 @@ import java.util.concurrent.Executors;
         } else {
             if (controller != null) {
                 TTSService.playBookPage(controller.getCurentPageFirst1() - 1, controller.getPageCount(),
-                        controller.getCurrentBook().getPath(), "",
+                        controller.getCurrentBook().getPath(), "", 0,
                         controller.getBookWidth(), controller.getBookHeight(), BookCSS.get().fontSizeSp,
-                        controller.getTitle());
+                        controller.getTitle(), controller.getBookIdentity());
             }
         }
     }
@@ -374,7 +375,12 @@ import java.util.concurrent.Executors;
     @TargetApi(26)
     public static void playBookPage(int page, int pageCount, String path, String anchor, int width, int height,
                                     int fontSize, String title) {
-        playBookPage(page, pageCount, path, anchor, 0, width, height, fontSize, title);
+        playBookPage(page, pageCount, path, anchor, 0, width, height, fontSize, title, path != null && path.equals(AppSP.get().lastBookPath) ? bookIdentity() : path);
+    }
+
+    public static void playBookPage(int page, int pageCount, String path, String anchor, int width, int height,
+                                    int fontSize, String title, String identity) {
+        playBookPage(page, pageCount, path, anchor, 0, width, height, fontSize, title, identity);
     }
 
     /**
@@ -384,7 +390,7 @@ import java.util.concurrent.Executors;
      */
     @TargetApi(26)
     public static void playBookPage(int page, int pageCount, String path, String anchor, int occurrence, int width,
-                                    int height, int fontSize, String title) {
+                                    int height, int fontSize, String title, String identity) {
         LOG.d(TAG, "playBookPage1", page, path, width, height);
 
         TTSEngine.get()
@@ -399,7 +405,7 @@ import java.util.concurrent.Executors;
         // A service not running yet reloads these from the saved copy as it starts
         AppSP.get().save();
 
-        Intent intent = playBookIntent(page, path, anchor);
+        Intent intent = playBookIntent(page, path, anchor, identity);
         intent.putExtra(EXTRA_ANCHOR_OCCURRENCE, occurrence);
 
         try {
@@ -413,11 +419,12 @@ import java.util.concurrent.Executors;
         }
     }
 
-    private static Intent playBookIntent(int page, String path, String anchor) {
+    private static Intent playBookIntent(int page, String path, String anchor, String identity) {
         Intent intent = new Intent(LibreraApp.context, TTSService.class);
         intent.setAction(TTSService.ACTION_PLAY_CURRENT_PAGE);
         intent.putExtra(EXTRA_INT, page);
         intent.putExtra(EXTRA_PATH, path);
+        intent.putExtra(EXTRA_BOOK_IDENTITY, identity);
         intent.putExtra(EXTRA_ANCHOR, anchor);
         return intent;
     }
@@ -480,7 +487,7 @@ import java.util.concurrent.Executors;
                         if (AppState.get().isFastBookmarkByTTS) {
                             if (isPlaying) {
                                 TTSEngine.get()
-                                         .fastTTSBookmakr(getBaseContext(), AppSP.get().lastBookPath,
+                                         .fastTTSBookmakr(getBaseContext(), bookIdentity(),
                                                  AppSP.get().lastBookPage + 1, AppSP.get().lastBookPageCount);
                             } else {
                                 playPage("", activePage, null);
@@ -511,6 +518,9 @@ import java.util.concurrent.Executors;
                 if (TxtUtils.isNotEmpty(mediaId) && !mediaId.equals(activeBookPath)) {
                     // Switching books: start the newly chosen one from its saved position.
                     AppSP.get().lastBookPath = mediaId;
+                    activeBookPath = mediaId;
+                    activeBookIdentity = mediaId;
+                    AppSP.get().lastBookOriginalUri = null;
                     // Resume where the book was left off. The position is stored in AppBook as a
                     // fraction, so it needs the page count from the library metadata to resolve.
                     int page = 0;
@@ -927,6 +937,10 @@ import java.util.concurrent.Executors;
                     ? 0 : AppSP.get().lastBookParagraph;
             AppSP.get().lastBookPath = activeBookPath;
             AppSP.get().lastBookParagraph = activeParagraph;
+            activeBookIdentity = intent.getStringExtra(EXTRA_BOOK_IDENTITY);
+            if (activeBookIdentity == null) activeBookIdentity = activeBookPath;
+            AppSP.get().lastBookOriginalUri = activeBookIdentity != null
+                    && activeBookIdentity.startsWith("content://") ? activeBookIdentity : null;
             String anchor = intent.getStringExtra(EXTRA_ANCHOR);
             anchorOccurrence = intent.getIntExtra(EXTRA_ANCHOR_OCCURRENCE, 0);
 
@@ -954,6 +968,25 @@ import java.util.concurrent.Executors;
                 .post(new TtsStatus());
     }
 
+    static String bookIdentity() {
+        TTSService live = serviceRef;
+        if (live != null && live.activeBookIdentity != null) return live.activeBookIdentity;
+        String originalUri = AppSP.get().lastBookOriginalUri;
+        return originalUri != null && !originalUri.isEmpty() ? originalUri : AppSP.get().lastBookPath;
+    }
+
+    static String originalUriForPath(String physicalPath) {
+        TTSService live = serviceRef;
+        if (live != null && live.activeBookPath != null) {
+            return physicalPath != null && physicalPath.equals(live.activeBookPath)
+                    && live.activeBookIdentity != null
+                    && live.activeBookIdentity.startsWith("content://")
+                    ? live.activeBookIdentity : null;
+        }
+        return physicalPath != null && physicalPath.equals(AppSP.get().lastBookPath)
+                ? AppSP.get().lastBookOriginalUri : null;
+    }
+
     private volatile String activeReaderLayout;
 
     static void onReaderOpened(DocumentController controller) {
@@ -972,7 +1005,7 @@ import java.util.concurrent.Executors;
         live.restoreActivePosition();
         if (TTSEngine.get().isPlaybackRequested()) {
             playBookPage(live.activePage, controller.getPageCount(), book, "", width, height,
-                    BookCSS.get().fontSizeSp, controller.getTitle());
+                    BookCSS.get().fontSizeSp, controller.getTitle(), controller.getBookIdentity());
         }
     }
 
@@ -1188,7 +1221,7 @@ import java.util.concurrent.Executors;
         playPage(preText, pageNumber, anchor, false);
     }
 
-    private void playPage(CharSequence preText, int pageNumber, String anchor, boolean continuing) {
+    private void playPage(String preText, int pageNumber, String anchor, boolean continuing) {
         //releaseWakeLock();
         acquireWakeLock();
         mMediaSessionCompat.setActive(true);
@@ -1212,7 +1245,6 @@ import java.util.concurrent.Executors;
             activePage = pageNumber;
             AppSP.get().lastBookPage = pageNumber;
             final int request = ++playRequest;
-            final boolean preserveEmphasis = AppState.get().ttsPreserveEmphasis;
             // This copy of the book and every engine's pages are only touched here. FoliateDocument
             // answers on the main thread and makes its callers wait, so it cannot be asked from
             // there either; its page is the reader's own and stays unrecycled.
@@ -1234,7 +1266,7 @@ import java.util.concurrent.Executors;
                 String pageHTML = null;
                 TextWord[][] words = null;
                 if (page != null) {
-                    pageHTML = page.getSpeechHTML();
+                    pageHTML = page.getPageHTML();
                     // This copy is laid out at the reader's size, so its words fall where the reader's do
                     words = page.getText();
                     if (!(dc instanceof FoliateDocument)) {
@@ -1246,12 +1278,12 @@ import java.util.concurrent.Executors;
                     // out of it now, while it still does
                     ((FoliateDocument) dc).readAhead(number);
                 }
-                final CharSequence speech = pageHTML == null ? null : SpeechEmphasis.fromHtml(pageHTML, preserveEmphasis);
+                final String html = pageHTML;
                 final TextWord[][] pageWords = words;
                 mainHandler.post(() -> {
                     if (request == playRequest) {
                         readingWords = pageWords;
-                        speakPage(preText, number, placeText(pageNumber, number, anchor), pageCount, speech, continuing);
+                        speakPage(preText, number, placeText(pageNumber, number, anchor), pageCount, html, continuing);
                     }
                 });
             });
@@ -1312,7 +1344,7 @@ import java.util.concurrent.Executors;
     /** Which of the places with the anchor's words the next page read starts from. */
     private volatile int anchorOccurrence;
 
-    private void speakPage(CharSequence preText, final int pageNumber, String anchor, int pageCount, CharSequence styled, boolean continuing) {
+    private void speakPage(String preText, final int pageNumber, String anchor, int pageCount, String pageHTML, boolean continuing) {
         activePage = pageNumber;
         AppSP.get().lastBookPage = pageNumber;
         AppSP.get().lastBookPageCount = pageCount;
@@ -1328,7 +1360,7 @@ import java.util.concurrent.Executors;
             return;
         }
 
-        if (styled == null) {
+        if (pageHTML == null) {
             EventBus.getDefault()
                     .post(new TtsStatus());
 
@@ -1336,14 +1368,13 @@ import java.util.concurrent.Executors;
             stopSelf();
             return;
         }
-        String pageHTML = styled.toString();
+        pageHTML = TxtUtils.replaceHTMLforTTS(pageHTML);
 
         if (TxtUtils.isNotEmpty(anchor)) {
             int indexOf = TxtUtils.indexOfLetters(pageHTML, anchor, anchorOccurrence);
             anchorOccurrence = 0;
             if (indexOf > 0) {
-                styled = styled.subSequence(indexOf, styled.length());
-                pageHTML = styled.toString();
+                pageHTML = pageHTML.substring(indexOf);
                 LOG.d("find anchor new text", pageHTML);
             }
         }
@@ -1364,25 +1395,24 @@ import java.util.concurrent.Executors;
         String firstPart =
                 pageNumber + 1 >= AppSP.get().lastBookPageCount || AppState.get().ttsTunnOnLastWord ? pageHTML :
                         parts[0];
-        CharSequence first = styled.subSequence(0, firstPart.length());
-        final CharSequence secondPart = styled.subSequence(firstPart.length(), styled.length());
+        final String secondPart =
+                pageNumber + 1 >= AppSP.get().lastBookPageCount || AppState.get().ttsTunnOnLastWord ? "" : parts[1];
+
         int deferredStart = SpeechQueue.spokenLength(firstPart);
         int boundary = 0;
-        if (TxtUtils.isNotEmpty(preText.toString())) {
-            int length = preText.length();
-            if (preText.charAt(length - 1) == '-') {
-                preText = preText.subSequence(0, length - 1);
+        if (TxtUtils.isNotEmpty(preText)) {
+            char last = preText.charAt(preText.length() - 1);
+            if (last == '-') {
+                preText = TxtUtils.replaceLast(preText, "-", "");
                 boundary = preText.length();
-                first = android.text.TextUtils.concat(preText, first);
+                firstPart = preText + firstPart;
             } else {
-                boundary = length + 1;
-                first = android.text.TextUtils.concat(preText, " ", first);
+                boundary = preText.length() + 1;
+                firstPart = preText + " " + firstPart;
             }
-            firstPart = first.toString();
         }
         boolean carried = boundary > 0;
-        // A carried sentence can still have spans from before the preference changed.
-        SpeechRequest request = new SpeechRequest(boundary, AppState.get().ttsPreserveEmphasis ? first : null);
+        SpeechRequest request = new SpeechRequest(boundary);
         int generation = playRequest;
         TTSEngine engine = TTSEngine.get();
         ReadingHighlight currentHighlight = ReadingHighlight.prepare(pageNumber, readingWords, pageHTML);
@@ -1401,7 +1431,7 @@ import java.util.concurrent.Executors;
         Runnable turn = () -> {
             if (!turned.compareAndSet(false, true)) return;
             EventBus.getDefault().post(new MessagePageNumber(pageNumber));
-            final String progressIdentity = activeBookPath != null ? activeBookPath : AppSP.get().lastBookPath;
+            final String progressIdentity = bookIdentity();
             final int progressPageCount = pageCount;
 
             bookExecutor.execute(() -> {
@@ -1428,10 +1458,7 @@ import java.util.concurrent.Executors;
             }
 
             @Override public void onRangeStart(String id, int start, int end, int frame) {
-                dispatch(id, signal -> {
-                    int base = request.rangeBase(signal, start, end);
-                    showSpeechRange(signal, base + start, base + end);
-                });
+                dispatch(id, signal -> showSpeechRange(signal, start, end));
             }
 
             private void showSpeechRange(String signal, int start, int end) {

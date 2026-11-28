@@ -133,26 +133,14 @@ public class PageUrl {
 
     @Override
     public String toString() {
-        try {
-           // LOG.d("toUrl", "width:", width);
-            final LinkedJSONObject obj = new LinkedJSONObject();
-            obj.put("path", path);
-            obj.put("page", page);
-            obj.put("width", width);
-            obj.put("number", number);
-            obj.put("rotate", rotate);
-            obj.put("invert", invert);
-            obj.put("crop", crop);
-            obj.put("height", height);
-            obj.put("unic", unic);
-            obj.put("cutp", cutp);
-            obj.put("hash", hash);
-            obj.put("isDouble", isDouble);
-            obj.put("doText", doText);
-            return obj.toString();
-        } catch (final Exception e) {
-            return "";
-        }
+        // Glide persists this string as a model key. Keep the field order, escaping and
+        // omission of a null path compatible with the original LinkedJSONObject encoding.
+        String pathField = path == null ? "" : "\"path\":" + LinkedJSONObject.quote(path) + ",";
+        return "{" + pathField + "\"page\":" + page + ",\"width\":" + width
+                + ",\"number\":" + number + ",\"rotate\":" + rotate + ",\"invert\":" + invert
+                + ",\"crop\":" + crop + ",\"height\":" + height + ",\"unic\":" + unic
+                + ",\"cutp\":" + cutp + ",\"hash\":" + hash + ",\"isDouble\":" + isDouble
+                + ",\"doText\":" + doText + "}";
     }
 
     public static PageUrl fromString(final String str) {

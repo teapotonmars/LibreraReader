@@ -1172,13 +1172,6 @@ public class DragingDialogs {
                     }
                 });
 
-                CheckBox preserveEmphasis = view.findViewById(R.id.ttsPreserveEmphasis);
-                preserveEmphasis.setChecked(AppState.get().ttsPreserveEmphasis);
-                preserveEmphasis.setOnCheckedChangeListener((button, checked) -> {
-                    AppState.get().ttsPreserveEmphasis = checked;
-                    TTSEngine.get().stop();
-                });
-
                 CheckBox ttsHighlightReading = view.findViewById(R.id.ttsHighlightReading);
                 ttsHighlightReading.setChecked(AppState.get().isTTSHighlightReading);
                 ttsHighlightReading.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -1283,7 +1276,7 @@ public class DragingDialogs {
                                                                                  controller.getBookWidth(),
                                                                                  controller.getBookHeight(),
                                                                                  BookCSS.get().fontSizeSp,
-                                                                                 controller.getTitle());
+                                                                                 controller.getTitle(), controller.getBookIdentity());
                                                      } else {
                                                          Toast.makeText(controller.getActivity(),
                                                                         R.string.incorrect_value,
@@ -1334,7 +1327,7 @@ public class DragingDialogs {
                         progressText.setText("");
 
                         ttsSpeakPath.setText(Html.fromHtml(
-                                "<u>" + BookCSS.get().ttsSpeakPath + "/<b>" + controller.getCurrentBook().getName() +
+                                "<u>" + BookCSS.get().ttsSpeakPath + "/<b>" + controller.getBookDisplayName() +
                                 "</b></u>", Html.FROM_HTML_MODE_LEGACY));
                         ttsSpeakPath.setOnClickListener(new OnClickListener() {
                             @Override public void onClick(View v) {
@@ -1347,7 +1340,7 @@ public class DragingDialogs {
                                                              BookCSS.get().ttsSpeakPath = nPath;
                                                              ttsSpeakPath.setText(Html.fromHtml(
                                                                      "<u>" + BookCSS.get().ttsSpeakPath + "/<b>" +
-                                                                     controller.getCurrentBook().getName() + "</b></u>",
+                                                                     controller.getBookDisplayName() + "</b></u>",
                                                                      Html.FROM_HTML_MODE_LEGACY));
                                                              dialog.dismiss();
                                                              return false;
@@ -1364,7 +1357,7 @@ public class DragingDialogs {
                             }
 
                             File dirFolder = new File(BookCSS.get().ttsSpeakPath,
-                                                      "TTS_" + controller.getCurrentBook().getName());
+                                                      "TTS_" + controller.getBookDisplayName());
                             boolean res = CacheZipUtils.removeFiles(dirFolder.listFiles(pathname -> pathname.getName()
                                                                                                             .endsWith(
                                                                                                                     TTSEngine.WAV) ||
@@ -2056,19 +2049,21 @@ public class DragingDialogs {
 
                 view.findViewById(R.id.readTTS).setOnClickListener(new OnClickListener() {
                     @Override public void onClick(View v) {
+                        TTSEngine.get().stop();
 
                         String text = editText.getText().toString().trim();
                         text = TxtUtils.replaceHTMLforTTS(text);
                         text = text.replace(TxtUtils.TTS_PAUSE, "");
 
-                        TTSEngine.get().speakSelection(controller, v, selectedText, text);
+                        TTSEngine.get().speek(text);
                         Toast.makeText(controller.getActivity(), text, Toast.LENGTH_SHORT).show();
                     }
                 });
                 view.findViewById(R.id.readTTS).setOnLongClickListener(new OnLongClickListener() {
                     @Override public boolean onLongClick(View v) {
+                        TTSEngine.get().stop();
                         String text = editText.getText().toString().trim();
-                        TTSEngine.get().speakSelection(controller, v, selectedText, text);
+                        TTSEngine.get().speek(text);
                         Toast.makeText(controller.getActivity(), text, Toast.LENGTH_SHORT).show();
                         return true;
                     }
@@ -2089,7 +2084,7 @@ public class DragingDialogs {
                                                     controller.getBookWidth(),
                                                     controller.getBookHeight(),
                                                     BookCSS.get().fontSizeSp,
-                                                    controller.getTitle());
+                                                    controller.getTitle(), controller.getBookIdentity());
                         }
                     }
                 });
@@ -3054,7 +3049,7 @@ public class DragingDialogs {
                 allData.clear();
 
                 final List<AppBookmark> bookmarksByBook =
-                        BookmarksData.get().getBookmarksByBook(controller.getCurrentBook());
+                        BookmarksData.get().getBookmarksByBook(controller.getBookIdentity());
 
                 // The reader's own marks, shown in their own section below the bookmarks and in
                 // the colour and style they were made with
@@ -3235,7 +3230,7 @@ public class DragingDialogs {
                                                                             controller.getBookWidth(),
                                                                             controller.getBookHeight(),
                                                                             BookCSS.get().fontSizeSp,
-                                                                            controller.getTitle());
+                                                                            controller.getTitle(), controller.getBookIdentity());
                                                 } else {
                                                     ExtUtils.openWith(anchor.getContext(), aPath);
                                                 }
@@ -3393,7 +3388,7 @@ public class DragingDialogs {
                     @Override public void onClick(View v) {
                         PageImageState.get().isShowCuttingLine = false;
                         AppSP.get().isCut = false;
-                        AppBook bookSettings = SettingsManager.getBookSettings(controller.getCurrentBook().getPath());
+                        AppBook bookSettings = SettingsManager.getBookSettings(controller.getBookIdentity());
                         boolean wasSplit = bookSettings.sp;
                         bookSettings.sp = false;
                         onRefreshDoc.run();
@@ -5216,7 +5211,7 @@ public class DragingDialogs {
                                              AppSP.get().hypenLang = code;
                                              hypenLang.setText(titleLang);
                                              TxtUtils.underlineTextView(hypenLang);
-                                             FileMeta load = AppDB.get().load(controller.getCurrentBook().getPath());
+                                             FileMeta load = controller.getBookFileMeta();
                                              if (load != null) {
                                                  load.setLang(code);
                                                  AppDB.get().update(load);

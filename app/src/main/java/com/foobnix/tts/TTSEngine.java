@@ -12,9 +12,6 @@ import android.content.pm.ResolveInfo;
 import android.media.MediaPlayer.OnCompletionListener;
 import android.provider.Settings;
 import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
-import android.view.View;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.TextToSpeech.EngineInfo;
 import android.speech.tts.TextToSpeech.OnInitListener;
@@ -33,7 +30,6 @@ import com.foobnix.mobi.parser.MobiParserIS;
 import com.foobnix.model.AppBookmark;
 import com.foobnix.model.AppSP;
 import com.foobnix.model.AppState;
-import com.foobnix.pdf.info.AppsConfig;
 import com.foobnix.pdf.info.BookmarksData;
 import com.foobnix.pdf.info.R;
 import com.foobnix.pdf.info.model.BookCSS;
@@ -43,7 +39,6 @@ import com.github.axet.lamejni.Lame;
 
 import com.foobnix.LibreraApp;
 
-import org.ebookdroid.core.codec.CodecDocument;
 import org.greenrobot.eventbus.EventBus;
 
 import java.io.BufferedInputStream;
@@ -139,8 +134,8 @@ public class TTSEngine {
     }
 
     public static AppBookmark fastTTSBookmakr(DocumentController dc) {
-        AppBookmark bookmark = fastTTSBookmakr(dc.getActivity(), dc.getCurrentBook()
-                                                                   .getPath(), dc.getCurentPageFirst1(), dc.getPageCount());
+        AppBookmark bookmark = fastTTSBookmakr(dc.getActivity(), dc.getBookIdentity(),
+                dc.getCurentPageFirst1(), dc.getPageCount());
         if (bookmark != null) {
             bookmark.pt = dc.getBookmarkText();
             BookmarksData.get().add(bookmark);
@@ -385,39 +380,6 @@ public class TTSEngine {
         speek(text, false, new SpeechRequest(0), () -> {});
     }
 
-    /** Speak only the popup's text, even if the user has edited it or a rule has replaced a word. */
-    public void speakSelection(DocumentController controller, View origin, String selected, String text) {
-        stop();
-        if (TxtUtils.isEmpty(text)) return;
-        if (!AppState.get().ttsPreserveEmphasis) {
-            speek(text);
-            return;
-        }
-        int[] place = controller.getSelectionPlace(selected);
-        int page = controller.getCurentPageFirst1() - 1;
-        final int[] range = place != null ? place : new int[]{page, -1, page};
-        CodecDocument doc = controller.getCodecDocument();
-        final SpeechRequest preparing = new SpeechRequest(0);
-        synchronized (helpObject) {
-            currentRequest = preparing;
-        }
-        AppsConfig.executorService.execute(() -> {
-            if (!owns(preparing)) return;
-            CharSequence speech = SpeechEmphasis.forSelection(doc, range, selected, text);
-            new Handler(Looper.getMainLooper()).post(() -> {
-                synchronized (helpObject) {
-                    // Stop, another tap, or ordinary book playback can supersede this lookup.
-                    if (!owns(preparing)) return;
-                    if (!origin.isAttachedToWindow()) {
-                        currentRequest = null;
-                        return;
-                    }
-                    speek(text, false, new SpeechRequest(0, speech), () -> {});
-                }
-            });
-        });
-    }
-
     void speek(String text, boolean continuing, SpeechRequest request, Runnable failure) {
         synchronized (helpObject) {
             // getTTS may replace a failed engine and clear its outstanding request.
@@ -454,12 +416,6 @@ public class TTSEngine {
         LOG.d(TAG, "Speek s", AppState.get().ttsSpeed);
         LOG.d(TAG, "Speek AppSP.get().lastBookParagraph", AppSP.get().lastBookParagraph);
 
-        if (request.styledText != null) {
-            String selected = enginePackage != null ? enginePackage : ttsEngine.getDefaultEngine();
-            android.speech.tts.Voice voice = ttsEngine.getVoice();
-            request.googleEmphasis = "com.google.android.tts".equals(selected) && voice != null
-                    && "en-US-language".equals(voice.getName()) && !voice.isNetworkConnectionRequired();
-        }
         return SpeechQueue.enqueue(ttsEngine, text, continuing, AppState.get().ttsPauseDuration,
                 AppSP.get().lastBookParagraph, request);
     }

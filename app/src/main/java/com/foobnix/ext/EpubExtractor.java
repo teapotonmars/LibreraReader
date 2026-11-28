@@ -1,5 +1,8 @@
 package com.foobnix.ext;
 
+import android.content.Context;
+import android.net.Uri;
+
 import com.BaseExtractor;
 import com.foobnix.android.utils.LOG;
 import com.foobnix.android.utils.TxtUtils;
@@ -9,6 +12,7 @@ import com.foobnix.model.AppSP;
 import com.foobnix.model.AppState;
 import com.foobnix.model.SimpleMeta;
 import com.foobnix.pdf.info.ExtUtils;
+import com.foobnix.pdf.info.SafDocumentIdentity;
 import com.foobnix.pdf.info.FileMetaComparators;
 import com.foobnix.sys.ArchiveEntry;
 import com.foobnix.sys.TempHolder;
@@ -22,6 +26,7 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.parser.Parser;
 import org.jsoup.select.Elements;
+import org.ebookdroid.BookType;
 import org.librera.JSONArray;
 import org.librera.JSONException;
 import org.librera.LinkedJSONObject;
@@ -360,282 +365,261 @@ public class EpubExtractor extends BaseExtractor {
 
     @Override
     public EbookMeta getBookMetaInformation(String path) {
-        try {
-            LOG.d("getBookMetaInformation path", path);
-            ZipArchiveInputStream zipInputStream = Zips.buildZipArchiveInputStream(path);
-
-            ArchiveEntry nextEntry = null;
-
-            String title = null;
-            String author = "";
-            String subject = "";
-            String series = null;
-            String number = null;
-            String lang = null;
-            String genre = "";
-            // Every date the package gives, with what it says it is the date of: the edition,
-            // the original, the file's own making — the first one is not always the one meant.
-            List<String[]> dates = new ArrayList<>();
-            String calibreTimestamp = null;
-            String publisher = "";
-            String ibsn = "";
-
-            while ((nextEntry = zipInputStream.getNextEntry()) != null) {
-                String name = nextEntry.getName().toLowerCase(Locale.US);
-
-                if (name.endsWith(".opf") || name.endsWith("meta.xml")) {
-
-                    XmlPullParser xpp = XmlParser.buildPullParser();
-                    xpp.setInput(zipInputStream, "utf-8");
-
-                    int eventType = xpp.getEventType();
-
-                    while (eventType != XmlPullParser.END_DOCUMENT) {
-                        if (eventType == XmlPullParser.START_TAG) {
-                            if ("dc:title".equals(xpp.getName()) || "dcns:title".equals(xpp.getName())) {
-                                if (title == null) {
-                                    title = xpp.nextText();
-                                } else {
-                                    title = title + " - " + xpp.nextText();
-                                }
-                            }
-
-                            if ("dc:creator".equals(xpp.getName()) || "dcns:creator".equals(xpp.getName())) {
-                                author = author + ", " + xpp.nextText();
-                            }
-
-                            if ("dc:date".equals(xpp.getName()) || "dcns:date".equals(xpp.getName())) {
-                                String event = PubDate.event(xpp);
-                                dates.add(new String[]{event, xpp.nextText()});
-                            }
-
-                            if ("dc:subject".equals(xpp.getName()) || "dcns:subject".equals(xpp.getName())) {
-                                subject = xpp.nextText() + "," + subject;
-                            }
-
-                            if ("dc:publisher".equals(xpp.getName()) || "dcns:publisher".equals(xpp.getName())) {
-                                publisher = xpp.nextText();
-                            }
-
-                            if ("dc:identifier".equals(xpp.getName()) || "dcns:identifier".equals(xpp.getName())) {
-                                ibsn = xpp.nextText() + "," + ibsn;
-                            }
-
-                            if (lang == null && ("dc:language".equals(xpp.getName()) || "dcns:language".equals(xpp.getName()))) {
-                                lang = xpp.nextText();
-                            }
-
-                            if ("meta".equals(xpp.getName()) || "opf:meta".equals(xpp.getName())) {
-
-                                String nameAttr = TxtUtils.nullToEmpty(xpp.getAttributeValue(null, "name"));
-                                String propertyAttr = TxtUtils.nullToEmpty(xpp.getAttributeValue(null, "property"));
-                                String value = TxtUtils.nullToEmpty(xpp.getAttributeValue(null, "content"));
-
-
-                                if (propertyAttr.equals("belongs-to-collection")) {
-                                    series = xpp.nextText();
-                                    LOG.d("belongs-to-collection series", series);
-                                } else if (propertyAttr.equals("group-position")) {
-                                    number = xpp.nextText();
-                                    LOG.d("belongs-to-collection group-position number", number);
-                                } else if (nameAttr.endsWith(":series")) {
-                                    series = value;
-                                } else if (nameAttr.endsWith(":series_index")) {
-                                    number = value;
-                                } else if ("calibre:timestamp".equals(nameAttr)) {
-                                    calibreTimestamp = value;
-                                } else if ("calibre:user_metadata:#genre".equals(nameAttr)) {
-                                    LOG.d("userGenre", value);
-                                    try {
-                                        LinkedJSONObject obj = new LinkedJSONObject(value);
-                                        try {
-                                            genre = obj.getString("#value#");
-                                        } catch (JSONException e) {
-                                            JSONArray jsonArray = obj.getJSONArray("#value#");
-                                            String res = "";
-                                            for (int i = 0; i < jsonArray.length(); i++) {
-                                                res = res + "," + jsonArray.getString(i);
-                                            }
-                                            genre = TxtUtils.replaceFirst(res, ",", "");
-                                            LOG.d("userGenre-list", genre);
-                                        }
-                                    } catch (Exception e) {
-                                        LOG.e(e);
-                                    }
-                                }
-
-                                if ("librera:user_metadata:#genre".equals(nameAttr)) {
-                                    LOG.d("librera-userGenre", value);
-                                    try {
-                                        genre = value;
-                                    } catch (Exception e) {
-                                        LOG.e(e);
-                                    }
-                                }
-
-                            }
-                        }
-                        if (eventType == XmlPullParser.END_TAG) {
-                            if ("metadata".equals(xpp.getName())) {
-                                break;
-                            }
-                        }
-                        eventType = xpp.next();
-                    }
-                }
-            }
-            zipInputStream.close();
-
-            author = TxtUtils.replaceFirst(author, ", ", "");
-            ibsn = TxtUtils.replaceLast(ibsn, ",", "");
-
-            String allGenres = subject + "," + genre;
-
-            EbookMeta ebookMeta = new EbookMeta(title, author, series, allGenres.replaceAll(",$", ""));
-            try {
-                if (number != null) {
-                    //number = number.replace(".0", "");
-                    if (number.contains(".")) {
-                        ebookMeta.setsIndex((int) Float.parseFloat(number));
-                    } else {
-                        ebookMeta.setsIndex(Integer.parseInt(number));
-                    }
-                    LOG.d("epub3", series, ebookMeta.getsIndex());
-
-                }
-            } catch (Exception e) {
-                title = title + " [" + number + "]";
-                ebookMeta.setTitle(title);
-                LOG.d(e);
-            }
-            ebookMeta.setLang(lang);
-            String date = PubDate.published(dates);
-            if (date == null) {
-                ebookMeta.setYear(calibreTimestamp);
-            } else {
-                ebookMeta.setYear(date);
-            }
-
-            ebookMeta.setPublisher(publisher);
-            ebookMeta.setIsbn(ibsn);
-            // ebookMeta.setPagesCount((int) size / 1024);
-            return ebookMeta;
+        try (EpubArchive archive = EpubArchive.open(path)) {
+            return readMetadata(archive, BookType.EPUB.is(path), null, null);
         } catch (Exception e) {
             LOG.e(e);
-            return EbookMeta.Empty();
+            return EbookMeta.Failed();
         }
+    }
+
+    public static boolean isEpubDocument(String displayName) {
+        return displayName != null && displayName.toLowerCase(Locale.ROOT).endsWith(".epub");
+    }
+
+    public EbookMeta readDocumentMetadata(Context context, Uri uri, String displayName, boolean filenameOnly)
+            throws Exception {
+        try (EpubArchive archive = EpubArchive.open(SafDocumentIdentity.openDescriptor(context, uri))) {
+            return readMetadata(archive, true, new PageEstimate.ZipText(null),
+                    filenameOnly ? ExtUtils.getFileName(displayName) : null);
+        }
+    }
+
+    private EbookMeta readMetadata(EpubArchive archive, boolean epub, PageEstimate.ZipText pageSizes,
+                                   String preferredFilename) throws Exception {
+        String title = null;
+        String author = "";
+        String subject = "";
+        String series = null;
+        String number = null;
+        String lang = null;
+        String genre = "";
+        // Every date the package gives, with what it says it is the date of: the edition,
+        // the original, the file's own making — the first one is not always the one meant.
+        List<String[]> dates = new ArrayList<>();
+        String calibreTimestamp = null;
+        String publisher = "";
+        String ibsn = "";
+        boolean foundMetadataEntry = false;
+
+        String entry;
+        while ((entry = archive.next()) != null) {
+            String name = entry.toLowerCase(Locale.US);
+
+            if (preferredFilename == null && (name.endsWith(".opf") || name.endsWith("meta.xml"))) {
+                foundMetadataEntry = true;
+
+                XmlPullParser xpp = XmlParser.buildPullParser();
+                xpp.setInput(archive.contents(), "utf-8");
+
+                int eventType = xpp.getEventType();
+
+                while (eventType != XmlPullParser.END_DOCUMENT) {
+                    if (eventType == XmlPullParser.START_TAG) {
+                        if ("dc:title".equals(xpp.getName()) || "dcns:title".equals(xpp.getName())) {
+                            if (title == null) {
+                                title = xpp.nextText();
+                            } else {
+                                title = title + " - " + xpp.nextText();
+                            }
+                        }
+
+                        if ("dc:creator".equals(xpp.getName()) || "dcns:creator".equals(xpp.getName())) {
+                            author = author + ", " + xpp.nextText();
+                        }
+
+                        if ("dc:date".equals(xpp.getName()) || "dcns:date".equals(xpp.getName())) {
+                            String event = PubDate.event(xpp);
+                            dates.add(new String[]{event, xpp.nextText()});
+                        }
+
+                        if ("dc:subject".equals(xpp.getName()) || "dcns:subject".equals(xpp.getName())) {
+                            subject = xpp.nextText() + "," + subject;
+                        }
+
+                        if ("dc:publisher".equals(xpp.getName()) || "dcns:publisher".equals(xpp.getName())) {
+                            publisher = xpp.nextText();
+                        }
+
+                        if ("dc:identifier".equals(xpp.getName()) || "dcns:identifier".equals(xpp.getName())) {
+                            ibsn = xpp.nextText() + "," + ibsn;
+                        }
+
+                        if (lang == null && ("dc:language".equals(xpp.getName()) || "dcns:language".equals(xpp.getName()))) {
+                            lang = xpp.nextText();
+                        }
+
+                        if ("meta".equals(xpp.getName()) || "opf:meta".equals(xpp.getName())) {
+
+                            String nameAttr = TxtUtils.nullToEmpty(xpp.getAttributeValue(null, "name"));
+                            String propertyAttr = TxtUtils.nullToEmpty(xpp.getAttributeValue(null, "property"));
+                            String value = TxtUtils.nullToEmpty(xpp.getAttributeValue(null, "content"));
+
+
+                            if (propertyAttr.equals("belongs-to-collection")) {
+                                series = xpp.nextText();
+                                LOG.d("belongs-to-collection series", series);
+                            } else if (propertyAttr.equals("group-position")) {
+                                number = xpp.nextText();
+                                LOG.d("belongs-to-collection group-position number", number);
+                            } else if (nameAttr.endsWith(":series")) {
+                                series = value;
+                            } else if (nameAttr.endsWith(":series_index")) {
+                                number = value;
+                            } else if ("calibre:timestamp".equals(nameAttr)) {
+                                calibreTimestamp = value;
+                            } else if ("calibre:user_metadata:#genre".equals(nameAttr)) {
+                                LOG.d("userGenre", value);
+                                try {
+                                    LinkedJSONObject obj = new LinkedJSONObject(value);
+                                    try {
+                                        genre = obj.getString("#value#");
+                                    } catch (JSONException e) {
+                                        JSONArray jsonArray = obj.getJSONArray("#value#");
+                                        String res = "";
+                                        for (int i = 0; i < jsonArray.length(); i++) {
+                                            res = res + "," + jsonArray.getString(i);
+                                        }
+                                        genre = TxtUtils.replaceFirst(res, ",", "");
+                                        LOG.d("userGenre-list", genre);
+                                    }
+                                } catch (Exception e) {
+                                    LOG.e(e);
+                                }
+                            }
+
+                            if ("librera:user_metadata:#genre".equals(nameAttr)) {
+                                LOG.d("librera-userGenre", value);
+                                try {
+                                    genre = value;
+                                } catch (Exception e) {
+                                    LOG.e(e);
+                                }
+                            }
+
+                        }
+                    }
+                    if (eventType == XmlPullParser.END_TAG) {
+                        if ("metadata".equals(xpp.getName())) {
+                            break;
+                        }
+                    }
+                    eventType = xpp.next();
+                }
+            }
+            if (pageSizes != null) pageSizes.add(name, archive.finishEntry());
+        }
+        if (preferredFilename != null) {
+            EbookMeta meta = EbookMeta.Empty();
+            meta.setTitle(preferredFilename);
+            meta.setPagesCount(pageSizes.epubPages(null, preferredFilename));
+            return meta;
+        }
+        if (epub && !foundMetadataEntry) return EbookMeta.Failed();
+
+        author = TxtUtils.replaceFirst(author, ", ", "");
+        ibsn = TxtUtils.replaceLast(ibsn, ",", "");
+
+        String allGenres = subject + "," + genre;
+
+        EbookMeta ebookMeta = new EbookMeta(title, author, series, allGenres.replaceAll(",$", ""));
+        try {
+            if (number != null) {
+                //number = number.replace(".0", "");
+                if (number.contains(".")) {
+                    ebookMeta.setsIndex((int) Float.parseFloat(number));
+                } else {
+                    ebookMeta.setsIndex(Integer.parseInt(number));
+                }
+                LOG.d("epub3", series, ebookMeta.getsIndex());
+
+            }
+        } catch (Exception e) {
+            title = title + " [" + number + "]";
+            ebookMeta.setTitle(title);
+            LOG.d(e);
+        }
+        ebookMeta.setLang(lang);
+        String date = PubDate.published(dates);
+        if (date == null) {
+            ebookMeta.setYear(calibreTimestamp);
+        } else {
+            ebookMeta.setYear(date);
+        }
+
+        ebookMeta.setPublisher(publisher);
+        ebookMeta.setIsbn(ibsn);
+        if (pageSizes != null) ebookMeta.setPagesCount(pageSizes.epubPages(lang, ebookMeta.getTitle() + " " + ebookMeta.getAuthor()));
+        return ebookMeta;
     }
 
     @Override
     public byte[] getBookCover(String path) {
 
-        byte[] cover = null;
         try {
-            ZipArchiveInputStream zipInputStream = Zips.buildZipArchiveInputStream(path);
-
-            ArchiveEntry nextEntry = null;
-
-            String coverName = null;
-            String coverResource = null;
-
-            while (coverName == null && (nextEntry = zipInputStream.getNextEntry()) != null) {
-                String name = nextEntry.getName().toLowerCase(Locale.US);
-                if (name.endsWith(".opf")) {
-                    XmlPullParser xpp = XmlParser.buildPullParser();
-                    xpp.setInput(zipInputStream, "utf-8");
-
-                    int eventType = xpp.getEventType();
-
-                    while (eventType != XmlPullParser.END_DOCUMENT) {
-                        if (eventType == XmlPullParser.START_TAG) {
-                            if ("meta".equals(xpp.getName()) && "cover".equals(xpp.getAttributeValue(null, "name"))) {
-                                coverResource = xpp.getAttributeValue(null, "content");
-                            }
-                            if ("item".equals(xpp.getName()) && "cover-image".equals(xpp.getAttributeValue(null, "properties"))) {
-                                coverName = xpp.getAttributeValue(null, "href");
-                                if (coverName != null && coverName.endsWith(".svg")) {
-                                    coverName = null;
-                                }
-                                break;
-                            }
-
-                            if (coverResource != null && "item".equals(xpp.getName()) && coverResource.equals(xpp.getAttributeValue(null, "id"))) {
-                                coverName = xpp.getAttributeValue(null, "href");
-                                if (coverName != null && coverName.endsWith(".svg")) {
-                                    coverName = null;
-                                }
-                                break;
-                            }
-                        }
-                        eventType = xpp.next();
-                    }
-                }
-            }
-            LOG.d("Covers-", "Book:", path);
-            LOG.d("Covers-", "coverName:", coverName);
-            if (coverName != null) {
-                zipInputStream.close();
-
-                zipInputStream = Zips.buildZipArchiveInputStream(path);
-                while ((nextEntry = zipInputStream.getNextEntry()) != null) {
-                    String name = nextEntry.getName();
-                    if (name.equals(coverName) || name.equals("OEBPS/" + coverName)) { //EQUALS
-                        LOG.d("Covers-", "EQ:", name);
-                        cover = BaseExtractor.getEntryAsByte(zipInputStream);
-                        break;
-                    }
-                }
-                if (cover == null) {
-                    zipInputStream.close();
-
-                    zipInputStream = Zips.buildZipArchiveInputStream(path);
-                    while ((nextEntry = zipInputStream.getNextEntry()) != null) {
-                        String name = nextEntry.getName();
-                        if (name.endsWith(coverName)) { // CONTAIN
-                            LOG.d("Covers-", "END:", name, coverName);
-                            cover = BaseExtractor.getEntryAsByte(zipInputStream);
-                            break;
-                        }
-                    }
-                }
-            }
-
-            if (cover == null) {
-                LOG.d("Covers-", "OTHER:");
-                zipInputStream.close();
-
-                zipInputStream = Zips.buildZipArchiveInputStream(path);
-                while ((nextEntry = zipInputStream.getNextEntry()) != null) {
-                    String name = nextEntry.getName().toLowerCase(Locale.US);
-                    if (name.endsWith(".jpeg") || name.endsWith(".jpg") || name.endsWith(".png")) {
-                        if (name.contains("cover")) {
-                            cover = BaseExtractor.getEntryAsByte(zipInputStream);
-                            break;
-                        }
-
-                    }
-                }
-            }
-
-            if (cover == null) {
-                zipInputStream.close();
-
-                zipInputStream = Zips.buildZipArchiveInputStream(path);
-                while ((nextEntry = zipInputStream.getNextEntry()) != null) {
-                    String name = nextEntry.getName().toLowerCase(Locale.US);
-                    if (name.endsWith(".jpeg") || name.endsWith(".jpg") || name.endsWith(".png")) {
-                        cover = BaseExtractor.getEntryAsByte(zipInputStream);
-                        break;
-                    }
-                }
-            }
-
-            zipInputStream.close();
-
+            return readCover(() -> EpubArchive.open(path));
         } catch (Exception e) {
             LOG.e(e);
+            return null;
         }
-        return cover;
+    }
+
+    public byte[] readDocumentCover(Context context, Uri uri) throws Exception {
+        return readCover(() -> EpubArchive.open(SafDocumentIdentity.openDescriptor(context, uri)));
+    }
+
+    private byte[] readCover(EpubArchive.Source source) throws Exception {
+        String coverName = null;
+        List<String> names = new ArrayList<>();
+        try (EpubArchive archive = source.open()) {
+            String name;
+            while ((name = archive.next()) != null) {
+                names.add(name);
+                if (coverName == null && name.toLowerCase(Locale.US).endsWith(".opf")) {
+                    coverName = coverHref(archive.contents());
+                }
+            }
+            String selected = selectCover(names, coverName);
+            return selected == null ? null : archive.readEntry(selected, source);
+        }
+    }
+
+    private static String selectCover(List<String> names, String coverName) {
+        String chosen = null;
+        int bestRank = Integer.MAX_VALUE;
+        for (String name : names) {
+            int rank;
+            if (coverName != null && (name.equals(coverName) || name.equals("OEBPS/" + coverName))) rank = 0;
+            else if (coverName != null && name.endsWith(coverName)) rank = 1;
+            else {
+                String lower = name.toLowerCase(Locale.US);
+                if (!lower.endsWith(".jpeg") && !lower.endsWith(".jpg") && !lower.endsWith(".png")) continue;
+                rank = lower.contains("cover") ? 2 : 3;
+            }
+            if (rank < bestRank) {
+                bestRank = rank;
+                chosen = name;
+            }
+        }
+        return chosen;
+    }
+
+    private String coverHref(InputStream input) throws Exception {
+        XmlPullParser parser = XmlParser.buildPullParser();
+        parser.setInput(input, "utf-8");
+        String resource = null;
+        for (int event = parser.getEventType(); event != XmlPullParser.END_DOCUMENT; event = parser.next()) {
+            if (event != XmlPullParser.START_TAG) continue;
+            if ("meta".equals(parser.getName()) && "cover".equals(parser.getAttributeValue(null, "name"))) {
+                resource = parser.getAttributeValue(null, "content");
+            }
+            if ("item".equals(parser.getName()) && ("cover-image".equals(parser.getAttributeValue(null, "properties"))
+                    || (resource != null && resource.equals(parser.getAttributeValue(null, "id"))))) {
+                String href = parser.getAttributeValue(null, "href");
+                if (href != null && !href.endsWith(".svg")) return href;
+            }
+        }
+        return null;
     }
 
     @Override

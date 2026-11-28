@@ -1,8 +1,6 @@
 package com.foobnix.tts;
 
 import android.speech.tts.TextToSpeech;
-import android.text.Spanned;
-import android.text.style.StyleSpan;
 import com.foobnix.android.utils.TxtUtils;
 import java.util.HashMap;
 
@@ -12,7 +10,6 @@ final class SpeechQueue {
                            int startParagraph, SpeechRequest request) {
         try {
             int pageBoundary = spokenLength(text.substring(0, request.pageBoundary));
-            request.spokenBoundary = pageBoundary;
             if (pause > 0 && text.contains(TxtUtils.TTS_PAUSE)) {
                 if (!continuing) silence(tts, 0, TextToSpeech.QUEUE_FLUSH, request, "Temp");
                 String[] parts = text.split(TxtUtils.TTS_PAUSE);
@@ -56,30 +53,13 @@ final class SpeechQueue {
                 ? SpeechRequest.firstSentenceEnd(text, boundary) : text.length();
         if (end < text.length()) {
             String boundarySignal = "Boundary" + signal;
-            submit(tts, text.substring(0, end), mode, request, boundarySignal, boundary);
-            submit(tts, text.substring(end), TextToSpeech.QUEUE_ADD, request, signal, boundary - end);
+            request.register(boundarySignal, boundary, end);
+            check(tts.speak(text.substring(0, end), mode, params(request, boundarySignal)));
+            // The remaining chunk starts entirely on the new page.
+            request.register(signal, boundary - end, text.length() - end);
+            check(tts.speak(text.substring(end), TextToSpeech.QUEUE_ADD, params(request, signal)));
         } else {
-            submit(tts, text, mode, request, signal, boundary);
-        }
-    }
-
-    private static void submit(TextToSpeech tts, String text, int mode, SpeechRequest request,
-                               String signal, int boundary) {
-        request.register(signal, boundary, text.length());
-        int start = request.spokenBoundary - boundary;
-        if (request.styledText != null && request.styledText.getSpans(start, start + text.length(),
-                StyleSpan.class).length > 0) {
-            Spanned phrase = (Spanned) request.styledText.subSequence(start, start + text.length());
-            CharSequence input = phrase;
-            if (request.googleEmphasis) {
-                EmphasizedUtterance markup = new EmphasizedUtterance(phrase);
-                if (markup.xml.length() <= TextToSpeech.getMaxSpeechInputLength()) {
-                    input = markup.xml;
-                    request.registerMarkup(signal, markup);
-                }
-            }
-            check(tts.speak(input, mode, null, request.id(signal)));
-        } else {
+            request.register(signal, boundary, text.length());
             check(tts.speak(text, mode, params(request, signal)));
         }
     }

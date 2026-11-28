@@ -2,9 +2,12 @@ package com.foobnix.pdf.info;
 
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.util.LruCache;
 import org.greenrobot.eventbus.EventBus;
 import com.foobnix.pdf.search.activity.msg.UpdateAllFragments;
 
+import com.bumptech.glide.Priority;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -37,6 +40,10 @@ import com.foobnix.pdf.search.activity.HorizontalViewActivity;
 import com.foobnix.sys.ImageExtractor;
 import com.foobnix.sys.LibreraAppGlideModule;
 import com.foobnix.ui2.MainTabs2;
+import com.foobnix.dao2.FileMeta;
+import com.foobnix.ui2.AppDB;
+
+import java.io.File;
 
 import org.ebookdroid.BookType;
 import org.ebookdroid.ui.viewer.VerticalViewActivity;
@@ -44,6 +51,10 @@ import org.ebookdroid.ui.viewer.VerticalViewActivity;
 import java.io.File;
 
 public class IMG {
+
+    // List preloads and visible rows share failed attempts while the user scrolls past a book.
+    private static final LruCache<String, Long> failedListCovers = new LruCache<>(128);
+    private static final long COVER_RETRY_DELAY_MS = 5_000;
 
     public static final float WIDTH_DK = 1.5f;
     public static final int TWO_LINE_COVER_SIZE = 74;
@@ -117,7 +128,6 @@ public class IMG {
     public static void clearMemoryCache() {
         if (LibreraApp.context != null) {
             LOG.d("clearMemoryCache", "Bitmap-test-2 clearMemoryCache");
-            LibreraAppGlideModule.clearCache();
             Glide.get(LibreraApp.context)
                  .clearMemory();
         }
@@ -265,25 +275,84 @@ public class IMG {
 
 
     public static RequestBuilder<Bitmap> getCoverPageWithEffect(Context context, String path, ResourceReady run) {
+        FileMeta book = ExtUtils.isExteralSD(path) ? AppDB.get().load(path) : null;
+        return getCoverPageWithEffect(context, path, run,
+                book == null ? currentSourceRevision(path) : book.getSize() + ":" + book.getDate(),
+                book == null ? null : book.getSafSidecarRevision(), false);
+    }
+
+    static String currentSourceRevision(String path) {
+        if (!ExtUtils.isExteralSD(path)) {
+            File file = new File(path);
+            return file.length() + ":" + file.lastModified();
+        }
+        FileMeta book = AppDB.get().load(path);
+        return book == null ? "unknown" : book.getSize() + ":" + book.getDate();
+    }
+
+    static String coverCacheSignature(String url, String revision, String sidecarRevision) {
+        return url + "|" + revision + "|" + sidecarRevision + "|"
+                + AppState.get().isUseCalibreOpf + "|" + AppState.get().isBookCoverEffect
+                + "|" + TintUtil.getColorInDayNighth();
+    }
+
+    public static RequestBuilder<Bitmap> getCoverPageWithEffect(Context context, FileMeta book, ResourceReady run) {
+        return bookCover(context, book, run, false);
+    }
+
+    /** A null request lets a recycled row clear its old image without retrying a failed provider read. */
+    @Nullable
+    public static RequestBuilder<Bitmap> getBookListCover(Context context, FileMeta book) {
+        return bookCover(context, book, null, true);
+    }
+
+    private static RequestBuilder<Bitmap> bookCover(Context context, FileMeta book, ResourceReady run, boolean list) {
+        String revision = ExtUtils.isExteralSD(book.getPath())
+                ? book.getSize() + ":" + book.getDate() : currentSourceRevision(book.getPath());
+        return getCoverPageWithEffect(context, book.getPath(), run, revision, book.getSafSidecarRevision(), list);
+    }
+
+    private static RequestBuilder<Bitmap> getCoverPageWithEffect(Context context, String path, ResourceReady run,
+                                                                String revision, String sidecarRevision, boolean list) {
         int imageSize = IMG.getImageSize();
         String url = toUrl(path, ImageExtractor.COVER_PAGE, imageSize,false);
+        // Legacy rows with no confirmed revision must not reuse an ambiguous cover key.
+        boolean unknown = ExtUtils.isExteralSD(path) && sidecarRevision == null;
+        if (sidecarRevision == null) sidecarRevision = "";
+        String signature = coverCacheSignature(url, revision, sidecarRevision);
+        boolean retryableListCover = list && ExtUtils.isExteralSD(path);
+        if (retryableListCover) {
+            Long retryAt = failedListCovers.get(signature);
+            if (retryAt != null && SystemClock.elapsedRealtime() < retryAt) return null;
+        }
         return IMG.with(context)
            .asBitmap()
            .load(url)
+           .priority(Priority.HIGH)
            .override(imageSize)
                 .onlyRetrieveFromCache(false)
-           .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
+           .diskCacheStrategy(unknown ? DiskCacheStrategy.NONE : DiskCacheStrategy.RESOURCE)
+           .skipMemoryCache(unknown)
            //.override(imageSize)
-              .signature(new ObjectKey(url.hashCode()))
+              .signature(new ObjectKey(signature))
            .listener(new RequestListener<>() {
                @Override public boolean onLoadFailed(@Nullable GlideException e, Object model, Target<Bitmap> target,
                                                      boolean isFirstResource) {
+                   if (retryableListCover && e != null) {
+                       for (Throwable cause : e.getRootCauses()) {
+                           if (cause instanceof ImageExtractor.TransientSafCoverException) {
+                               failedListCovers.put(signature, SystemClock.elapsedRealtime() + COVER_RETRY_DELAY_MS);
+                               break;
+                           }
+                       }
+                   }
                    return false;
                }
 
                @Override
                public boolean onResourceReady(Bitmap bitmap, Object model, Target<Bitmap> target, DataSource dataSource,
                                               boolean isFirstResource) {
+                   if (retryableListCover) failedListCovers.remove(signature);
                    target.onResourceReady(bitmap, null);
                    LOG.d("Bitmap-test-2", bitmap.getWidth(), bitmap.getHeight(), bitmap.getConfig(),
                            dataSource,isFirstResource,model);

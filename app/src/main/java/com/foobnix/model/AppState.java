@@ -502,7 +502,6 @@ public class AppState {
     public volatile float ttsSpeed = 1.0f;
     public volatile float ttsPitch = 1.0f;
     @IgnoreHashCode public boolean ttsReadBySentences = true;
-    @IgnoreHashCode public boolean ttsPreserveEmphasis = true;
     @IgnoreHashCode public boolean isTTSHighlightReading = true;
     @IgnoreHashCode public String ttsSentecesDivs = TTS_PUNCUATIONS;
     @IgnoreHashCode public boolean ttsTunnOnLastWord = false;
@@ -726,6 +725,7 @@ public class AppState {
     public boolean isAppPassword;
     public boolean isLoaded = false;
     public boolean isUseCalibreOpf = true;
+    public boolean isUseCalibreDatabaseForScan = false;
     public boolean isDisplayAnnotation = false;
     public boolean isMirrorImage = false;
     public boolean isBionicMode = false;

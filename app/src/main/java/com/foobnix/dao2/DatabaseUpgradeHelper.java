@@ -21,10 +21,18 @@ public class DatabaseUpgradeHelper extends DaoMaster.OpenHelper {
     @Override
     public void onUpgrade(Database db, int oldVersion, int newVersion) {
         Log.d("greenDAO", "Upgrading schema from version " + oldVersion + " to " + newVersion);
+        // Earlier SAF builds used versions 11 and 12 for scan state, before adopting
+        // upstream's page estimates. Only those databases still need the page migration.
+        if ((oldVersion == 11 || oldVersion == 12) && newVersion >= 13) {
+            try (android.database.Cursor tables = db.rawQuery(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='SCAN_MEMBERSHIP'", null)) {
+                if (tables.moveToFirst()) new MigrationV11().runMigration(db);
+            }
+        }
         List<Migration> migrations = getMigrations();
 
         for (Migration migration : migrations) {
-            if (oldVersion < migration.getVersion()) {
+            if (oldVersion < migration.getVersion() && migration.getVersion() <= newVersion) {
                 migration.runMigration(db);
                 Log.d("greenDAO", "Upgrading schema run " + migration.getVersion());
             }
@@ -44,6 +52,8 @@ public class DatabaseUpgradeHelper extends DaoMaster.OpenHelper {
         migrations.add(new MigrationV9());
         migrations.add(new MigrationV10());
         migrations.add(new MigrationV11());
+        migrations.add(new MigrationV13());
+        migrations.add(new MigrationV14());
 
         Comparator<Migration> migrationComparator = new Comparator<Migration>() {
             @Override
@@ -201,6 +211,23 @@ public class DatabaseUpgradeHelper extends DaoMaster.OpenHelper {
             where.append(" OR (").append(path).append(" LIKE '%.zip' AND lower(").append(FileMetaDao.Properties.Child.columnName)
                  .append(") IN (").append(children).append("))");
             db.execSQL("UPDATE " + FileMetaDao.TABLENAME + " SET " + FileMetaDao.Properties.Pages.columnName + " = NULL WHERE " + where);
+        }
+    }
+
+    private static class MigrationV13 implements Migration {
+        @Override public Integer getVersion() { return 13; }
+        @Override public void runMigration(Database db) { ScanTables.create(db); }
+    }
+
+    private static class MigrationV14 implements Migration {
+        @Override public Integer getVersion() { return 14; }
+        @Override public void runMigration(Database db) {
+            try (android.database.Cursor columns = db.rawQuery("PRAGMA table_info(FILE_META)", null)) {
+                while (columns.moveToNext()) {
+                    if ("SAF_SIDECAR_REVISION".equals(columns.getString(1))) return;
+                }
+            }
+            db.execSQL("ALTER TABLE FILE_META ADD COLUMN SAF_SIDECAR_REVISION TEXT");
         }
     }
 
