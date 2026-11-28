@@ -251,7 +251,7 @@ public class SharedBooks {
     }
 
     public static void deleteProgress(String path) {
-        final String key = ExtUtils.getFileName(path);
+        final String key = com.foobnix.pdf.info.ReadingKey.of(path);
         synchronized (fileLock) {
             // A record still waiting to be written would put the book straight back.
             synchronized (pending) {
@@ -278,7 +278,7 @@ public class SharedBooks {
         if (path == null) {
             return 0;
         }
-        final AppBook book = cache.get(ExtUtils.getFileName(path));
+        final AppBook book = cache.get(com.foobnix.pdf.info.ReadingKey.of(path));
         return book != null ? book.pc : 0;
     }
 
@@ -289,7 +289,7 @@ public class SharedBooks {
         // Saving keys by that name, so a cache keyed by path was never the one a save updated:
         // a book closed at a new page went on being read back at the old one until something
         // else cleared the cache.
-        final String key = ExtUtils.getFileName(fileName);
+        final String key = com.foobnix.pdf.info.ReadingKey.of(fileName);
         AppBook cached = cache.get(key);
         if (cached != null) {
             LOG.d("SharedBooks-load-from-cache", fileName);
@@ -345,7 +345,7 @@ public class SharedBooks {
         try {
 
             LOG.d("SharedBooks-load", bs.path);
-            final String key = ExtUtils.getFileName(fileName);
+            final String key = com.foobnix.pdf.info.ReadingKey.of(fileName);
             if (!obj.has(key)) {
                 return bs;
             }
@@ -404,7 +404,7 @@ public class SharedBooks {
             bs.p = 0;
         }
 
-        final String fileName = ExtUtils.getFileName(bs.path);
+        final String fileName = com.foobnix.pdf.info.ReadingKey.of(bs.path);
         if (!hasChanged(fileName, bs.hashCode())) {
             LOG.d("SharedBooks-Save", "skip", bs.path);
             return;

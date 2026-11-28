@@ -17,6 +17,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.MenuItem;
 import android.view.MenuItem.OnMenuItemClickListener;
@@ -161,10 +162,11 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
 
         @Override public void onReceive(Context context, Intent intent) {
 
+            if (getView() == null) return;
             if (BooksService.RESULT_SEARCH_FINISH.equals(intent.getStringExtra(Intent.EXTRA_TEXT))) {
-                searchAndOrderAsync();
-                setSearchHint(R.string.library);
+                scheduleScanRefresh();
                 isLibraryReady = true;
+                setLibraryHint(R.string.library);
 
                 if (AppsConfig.IS_LOG) {
                     setSearchHint(Apps.getApplicationName(getContext()));
@@ -172,18 +174,20 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
 
             } else if (BooksService.RESULT_SEARCH_COUNT.equals(intent.getStringExtra(Intent.EXTRA_TEXT))) {
                 int count = intent.getIntExtra("android.intent.extra.INDEX", 0);
-                if (count > 0) {
-                    countBooks.setText("" + count);
+                String text = String.valueOf(count);
+                if (count > 0 && !TextUtils.equals(countBooks.getText(), text)) {
+                    countBooks.setText(text);
                 }
-                setSearchHint(R.string.searching_please_wait_);
-                isLibraryReady = false;
+                showScanProgress(R.string.searching_please_wait_);
+            } else if (BooksService.RESULT_SEARCH_BATCH.equals(intent.getStringExtra(Intent.EXTRA_TEXT))) {
+                scheduleScanRefresh();
             } else if (BooksService.RESULT_BUILD_LIBRARY.equals(intent.getStringExtra(Intent.EXTRA_TEXT))) {
                 isLibraryReady = false;
                 final int percent = intent.getIntExtra(BooksService.EXTRA_PERCENT, -1);
                 if (percent >= 0 && getContext() != null) {
                     setSearchHint(getString(R.string.processing_books_percent, percent));
                 } else {
-                    setSearchHint(R.string.extracting_information_from_books);
+                    showScanProgress(R.string.extracting_information_from_books);
                 }
             } else if (BooksService.RESULT_SEARCH_MESSAGE_TXT.equals(intent.getStringExtra(Intent.EXTRA_TEXT))) {
                 setSearchHint(intent.getStringExtra("TEXT"));
@@ -195,6 +199,29 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
         }
 
     };
+    private boolean batchRefreshPending;
+    private boolean scanQuery;
+    private int preparedMode;
+    private List<String> preparedGroups;
+    private volatile String libraryFilter = "";
+
+    private void scheduleScanRefresh() {
+        if (!batchRefreshPending) {
+            batchRefreshPending = handler.postDelayed(refreshPublishedBatch, 250);
+        }
+    }
+
+    private final Runnable refreshPublishedBatch = new Runnable() {
+        @Override public void run() {
+            if (inProgress || isListScrolling()) {
+                batchRefreshPending = handler.postDelayed(this, 250);
+                return;
+            }
+            batchRefreshPending = false;
+            scanQuery = true;
+            populate();
+        }
+    };
     Runnable sortAndSeach = new Runnable() {
 
         @Override public void run() {
@@ -205,7 +232,8 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
     private final TextWatcher filterTextWatcher = new TextWatcher() {
 
         @Override public void afterTextChanged(final Editable s) {
-            AppState.get().searchQuery = s.toString();
+            libraryFilter = s.toString();
+            AppState.get().searchQuery = libraryFilter;
         }
 
         @Override
@@ -322,12 +350,18 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
      * loading - and is drawn in capitals from every one of them, the way the shelf titles
      * above it are.
      */
-    private void setSearchHint(int resId) {
+    private void setLibraryHint(int resId) {
+        if (isLibraryReady) setSearchHint(getString(resId));
+    }
+
+    private void showScanProgress(int resId) {
+        isLibraryReady = false;
         setSearchHint(getString(resId));
     }
 
     private void setSearchHint(CharSequence hint) {
-        searchEditText.setHint(hint == null ? null : hint.toString().toUpperCase(Locale.getDefault()));
+        String text = hint == null ? null : hint.toString().toUpperCase(Locale.getDefault());
+        if (!TextUtils.equals(searchEditText.getHint(), text)) searchEditText.setHint(text);
     }
 
     /**
@@ -455,6 +489,7 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
 
         myAutoCompleteImage.setVisibility(View.GONE);
 
+        libraryFilter = searchEditText.getText().toString();
         searchEditText.addTextChangedListener(filterTextWatcher);
         searchEditText.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         EditTextHelper.enableKeyboardSearch(searchEditText, new Runnable() {
@@ -722,9 +757,7 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
             }
             LOG.d("checkForDeleteBooks", "run");
             //BooksService.startForeground(getActivity(), BooksService.ACTION_REMOVE_DELETED);
-            OneTimeWorkRequest workRequest = new OneTimeWorkRequest.Builder(CheckDeletedBooksWorker.class).build();
-            WorkManager.getInstance(getContext())
-                       .enqueueUniqueWork(SEARCH_FRAGMENT_WORKER_NAME, WORKER_POLICY, workRequest);
+            CheckDeletedBooksWorker.run(getContext());
             //LOG.d("MessageWorker-Status checkForDeleteBooks");
         } catch (Exception e) {
             LOG.e(e);
@@ -744,12 +777,13 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
     }
 
     public void searchAndOrderAsync() {
+        scanQuery = false;
         LOG.d("SeachFragment2", "searchAndOrderAsync");
 
         if (Apps.isDestroyedActivity(getActivity())) {
             return;
         }
-        setSearchHint(R.string.msg_loading);
+        setLibraryHint(R.string.msg_loading);
         sortBy.setImageResource(PopupHelper.sortIcon(AppState.get().isSortAsc));
 
         String order = getString(AppState.get().isSortAsc ? R.string.ascending : R.string.descending);
@@ -771,12 +805,11 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
 
     @Override public List<FileMeta> prepareDataInBackground() {
         LOG.d("SeachFragment2", "prepareDataInBackground");
-        String txt = searchEditText.getText()
-                                   .toString()
-                                   .trim();
+        String txt = libraryFilter.trim();
         countTitles = 0;
+        preparedMode = AppState.get().libraryMode;
         if (Arrays.asList(AppState.MODE_GRID, AppState.MODE_COVERS, AppState.MODE_LIST, AppState.MODE_LIST_COMPACT)
-                  .contains(AppState.get().libraryMode)) {
+                  .contains(preparedMode)) {
 
             if (!prevText.contains(txt)) {
                 prevText.push(txt);
@@ -888,6 +921,9 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
                         fm = new FileMeta();
                         fm.setCusType(FileMetaAdapter.DISPALY_TYPE_LAYOUT_TITLE_DIVIDER);
                         fm.setTitle(parentName);
+                        if (AppState.get().sortBy == SORT_BY.PATH.getIndex()) {
+                            fm.setParentPath(parentName);
+                        }
                         count = 0;
                         last = parentName;
                         res.add(fm);
@@ -902,9 +938,39 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
             }
 
             return searchBy;
-        } else {
-            return null;
         }
+        preparedGroups = loadGroups(preparedMode);
+        return null;
+    }
+
+    private List<String> loadGroups(int mode) {
+        List<String> list = AppDB.get()
+                                 .getAll(SEARCH_IN.getByMode(mode));
+        if (mode == AppState.MODE_LANGUAGES) {
+            List<String> res = new ArrayList<String>();
+            String prev = null;
+            for (String ln : list) {
+                if (TxtUtils.isEmpty(ln)) {
+                    ln = "";
+                } else if (ln.length() > 2) {
+                    ln = ln.substring(0, 2);
+                }
+
+                String full = DialogTranslateFromTo.getLanuageByCode(ln);
+                String lnLow = ln.toLowerCase(Locale.US);
+
+                if (!lnLow.equals(prev)) {
+                    prev = lnLow;
+                    res.add(full + " (" + lnLow + ")");
+                }
+            }
+            list = res;
+
+        }
+        if (mode == AppState.MODE_PUBLICATION_DATE) {
+            Collections.reverse(list);
+        }
+        return list;
     }
 
     public void toastState(String command, boolean state) {
@@ -913,13 +979,23 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
     }
 
     @Override public void populateDataInUI(List<FileMeta> items) {
+        boolean fromScan = scanQuery;
+        scanQuery = false;
+        if (fromScan && isListScrolling()) {
+            scheduleScanRefresh();
+            return;
+        }
+        if (preparedMode != AppState.get().libraryMode) {
+            populate();
+            return;
+        }
         cacheItems = items;
-        handler.removeCallbacks(sortAndSeach);
+        if (!fromScan) handler.removeCallbacks(sortAndSeach);
 
         String txt = searchEditText.getText()
                                    .toString()
                                    .trim();
-        setSearchHint(R.string.library);
+        setLibraryHint(R.string.library);
 
         //if(AppsConfig.IS_LOG){
         //setSearchHint(Apps.getApplicationName(getContext()));
@@ -959,15 +1035,6 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
             searchAdapter.getItemsList()
                          .addAll(items);
             searchAdapter.notifyDataSetChanged();
-            handler.postDelayed(new Runnable() {
-
-                @Override public void run() {
-                    searchAdapter.notifyDataSetChanged();
-
-                }
-            }, 1000);
-
-            // recyclerView.scrollToPosition(0);
 
         } else {
             prevLibModeAuthors = AppState.get().libraryMode;
@@ -977,65 +1044,38 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
 
             String empty = "";
             if (AppState.get().libraryMode == AppState.MODE_AUTHORS) {
-                setSearchHint(R.string.author);
+                setLibraryHint(R.string.author);
                 empty = EMPTY_ID + getString(R.string.no_author);
             } else if (AppState.get().libraryMode == AppState.MODE_SERIES) {
-                setSearchHint(R.string.serie);
+                setLibraryHint(R.string.serie);
                 empty = EMPTY_ID + getString(R.string.no_serie);
             } else if (AppState.get().libraryMode == AppState.MODE_GENRE) {
-                setSearchHint(R.string.genre);
+                setLibraryHint(R.string.genre);
                 empty = EMPTY_ID + getString(R.string.no_genre);
             } else if (AppState.get().libraryMode == AppState.MODE_KEYWORDS) {
-                setSearchHint(R.string.keywords);
+                setLibraryHint(R.string.keywords);
                 empty = EMPTY_ID + getString(R.string.no_keywords);
             } else if (AppState.get().libraryMode == AppState.MODE_USER_TAGS) {
-                setSearchHint(R.string.my_tags);
+                setLibraryHint(R.string.my_tags);
                 empty = EMPTY_ID + getActivity().getString(R.string.no_tag);
             } else if (AppState.get().libraryMode == AppState.MODE_LANGUAGES) {
-                setSearchHint(R.string.language);
+                setLibraryHint(R.string.language);
                 empty = EMPTY_ID + getActivity().getString(R.string.no_language);
             } else if (AppState.get().libraryMode == AppState.MODE_PUBLICATION_DATE) {
-                setSearchHint(R.string.publication_date);
+                setLibraryHint(R.string.publication_date);
                 empty = EMPTY_ID + getActivity().getString(R.string.no_date);
             } else if (AppState.get().libraryMode == AppState.MODE_PUBLISHER) {
-                setSearchHint(R.string.publisher);
+                setLibraryHint(R.string.publisher);
                 empty = EMPTY_ID + getActivity().getString(R.string.empy);
             }
 
             authorsAdapter.clearItems();
-            List<String> list = AppDB.get()
-                                     .getAll(SEARCH_IN.getByMode(AppState.get().libraryMode));
-            if (AppState.get().libraryMode == AppState.MODE_LANGUAGES) {
-                List<String> res = new ArrayList<String>();
-                String prev = null;
-                for (String ln : list) {
-                    if (TxtUtils.isEmpty(ln)) {
-                        ln = "";
-                    } else if (ln.length() > 2) {
-                        ln = ln.substring(0, 2);
-                    }
-
-                    String full = DialogTranslateFromTo.getLanuageByCode(ln);
-                    String lnLow = ln.toLowerCase(Locale.US);
-
-                    if (!lnLow.equals(prev)) {
-                        prev = lnLow;
-                        res.add(full + " (" + lnLow + ")");
-                    }
-                }
-                list = res;
-
-            }
-            if (AppState.get().libraryMode == AppState.MODE_PUBLICATION_DATE) {
-                Collections.reverse(list);
-            }
-
-            list.add(0, empty);
+            authorsAdapter.getItemsList().add(empty);
             authorsAdapter.getItemsList()
-                          .addAll(list);
+                          .addAll(preparedGroups);
             authorsAdapter.notifyDataSetChanged();
 
-            recyclerView.scrollToPosition(rememberPos);
+            if (!fromScan) recyclerView.scrollToPosition(rememberPos);
 
         }
 
@@ -1228,7 +1268,7 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
         }
         if (!BooksService.isRunning) {
             isLibraryReady = true;
-            setSearchHint(R.string.library);
+            setLibraryHint(R.string.library);
 
 //            if(AppsConfig.IS_LOG){
 //                setSearchHint(Apps.getApplicationName(getContext()));
@@ -1249,7 +1289,15 @@ public class SearchFragment2 extends UIFragment<FileMeta> {
         }
     }
 
+    @Override public void onDestroyView() {
+        if (handler != null) handler.removeCallbacks(refreshPublishedBatch);
+        batchRefreshPending = false;
+        scanQuery = false;
+        super.onDestroyView();
+    }
+
     @Override public void onDestroy() {
+        if (handler != null) handler.removeCallbacks(refreshPublishedBatch);
         super.onDestroy();
         LOG.d("SearchFragment2 onDestroy");
         LocalBroadcastManager.getInstance(getActivity())
