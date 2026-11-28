@@ -68,6 +68,76 @@ public class SafDiscoveryConcurrencyTest {
         }
     }
 
+    @Test public void childListingStartsWhileParentBooksAreBeingPublished() throws Exception {
+        CountDownLatch listed = new CountDownLatch(1);
+        boolean added = !ExtUtils.seachExts.contains(".epub");
+        if (added) ExtUtils.seachExts.add(".epub");
+        try {
+            SafDiscovery.collect(root, new ArrayList<>(), new HashMap<>(), () -> false, (uri, stopped) -> {
+                if (root.equals(uri)) return Arrays.asList(folder("child", first),
+                        book("Book.epub", Uri.parse("content://fixture/document/book")));
+                listed.countDown();
+                return Collections.emptyList();
+            }, (books, sidecars) -> {
+                try {
+                    assertTrue("Folder discovery waited for database publication", listed.await(3, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(e);
+                }
+            });
+        } finally {
+            if (added) ExtUtils.seachExts.remove(".epub");
+        }
+    }
+
+    @Test public void folderListingsOverlapWithinTheSharedLimit() throws Exception {
+        int limit = com.foobnix.pdf.info.Tunables.SAF_DISCOVERY_PARALLELISM;
+        List<SafDocuments.Document> folders = new ArrayList<>();
+        for (int i = 0; i < 2 * limit; i++) {
+            String name = "folder" + i;
+            folders.add(folder(name, android.provider.DocumentsContract.buildDocumentUriUsingTree(root, name)));
+        }
+        CountDownLatch firstWave = new CountDownLatch(limit);
+        java.util.concurrent.atomic.AtomicInteger active = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger listed = new java.util.concurrent.atomic.AtomicInteger();
+        SafDiscovery.collect(root, new ArrayList<>(), new HashMap<>(), () -> false, (uri, stopped) -> {
+            if (root.equals(uri)) return folders;
+            int concurrent = active.incrementAndGet();
+            try {
+                firstWave.countDown();
+                assertTrue(concurrent <= limit);
+                assertTrue(firstWave.await(3, TimeUnit.SECONDS));
+                listed.incrementAndGet();
+                return Collections.emptyList();
+            } finally {
+                active.decrementAndGet();
+            }
+        });
+        assertEquals(folders.size(), listed.get());
+    }
+
+    @Test public void newestFoldersTakeTheFirstAvailableWorkers() throws Exception {
+        int workers = com.foobnix.pdf.info.Tunables.SAF_DISCOVERY_PARALLELISM;
+        CountDownLatch newestStarted = new CountDownLatch(workers);
+        List<SafDocuments.Document> folders = new ArrayList<>();
+        folders.add(folder("undated", first));
+        for (int i = 1; i <= workers; i++) {
+            folders.add(new SafDocuments.Document("dated" + i, android.provider.DocumentsContract.buildDocumentUriUsingTree(root, "dated" + i),
+                    true, null, (long) i));
+        }
+        SafDiscovery.collect(root, new ArrayList<>(), new HashMap<>(), () -> false, (uri, stopped) -> {
+            if (uri.equals(root)) return folders;
+            if (uri.equals(first)) {
+                assertEquals(0L, newestStarted.getCount());
+            } else {
+                newestStarted.countDown();
+                assertTrue(newestStarted.await(3, TimeUnit.SECONDS));
+            }
+            return Collections.emptyList();
+        });
+    }
+
     @Test public void failedListingRetainsConfirmedBooksAndCancellationRejectsUnconfirmedBooks() throws Exception {
         List<FileMeta> books = new ArrayList<>();
         Map<String, SafOpfRegistry.Entry> sidecars = new HashMap<>();
