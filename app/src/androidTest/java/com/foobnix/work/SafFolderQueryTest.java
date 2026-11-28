@@ -85,6 +85,27 @@ public class SafFolderQueryTest {
         }
     }
 
+    @Test(timeout = 5000) public void nextcloudRechecksWithoutNotificationAndKeepsOriginalRefreshAlive() throws Exception {
+        Uri nextcloud = Uri.parse("content://org.nextcloud.documents/tree/root/document/root/children");
+        List<Long> times = new ArrayList<>();
+        Provider provider = new Provider() {
+            @Override public Cursor query(Uri uri, String[] columns) {
+                if (!issued.isEmpty()) assertFalse("Original refresh cancelled", issued.get(0).isClosed());
+                times.add(android.os.SystemClock.elapsedRealtime());
+                staysLoading = calls < 2;
+                return super.query(uri, columns);
+            }
+        };
+        provider.notify = false;
+        try (Cursor result = SafFolderQuery.query(provider, nextcloud, null, () -> false, 30_000)) {
+            assertEquals(3, provider.calls);
+            assertFalse(result.getExtras().getBoolean(DocumentsContract.EXTRA_LOADING));
+            assertTrue(times.get(1) - times.get(0) >= 490);
+            assertTrue(times.get(2) - times.get(1) >= 990);
+            assertTrue(provider.issued.get(0).isClosed());
+            assertTrue(provider.issued.get(1).isClosed());
+        }
+    }
     @Test public void timeoutClosesAllCursorsAndObservers() throws Exception {
         Provider provider = new Provider(); provider.notify = false; provider.staysLoading = true;
         IOException failure = assertThrows(IOException.class,
