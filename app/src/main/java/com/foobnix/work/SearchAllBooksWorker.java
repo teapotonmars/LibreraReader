@@ -75,6 +75,7 @@ public class SearchAllBooksWorker extends MessageWorker {
     private volatile int metadataTotal;
     private static final Object NATIVE_LOCK = new Object();
 
+    private SafScanJournal journal;
 
     static final class MetadataTask {
         final FileMeta found, baseline;
@@ -194,8 +195,12 @@ public class SearchAllBooksWorker extends MessageWorker {
                     resumeState.start(id, errorID);
                 }
             })) return false;
-            if (!ScanOwnership.write(scanGeneration, this::isStopped,
-                    AppDB.get()::migrateAllSafRows)) return false;
+            if (!ScanOwnership.write(scanGeneration, this::isStopped, () -> {
+                AppDB.get().migrateAllSafRows();
+                // WorkManager keeps this ID across system restarts. A manual scan gets a new ID.
+                String scope = resumeState.workId + "|" + AppProfile.getCurrent() + "|" + AppState.get().isSkipFolderWithNOMEDIA;
+                journal = SafScanJournal.open(getApplicationContext(), scope);
+            })) return false;
             String metadataSettings = MetadataRefreshPolicy.settingsKey();
             SafStateStore metadataPreferences = SafStateStore.get(getApplicationContext(), "ScanMetadataRevisions");
             SafStateStore failures = SafStateStore.get(getApplicationContext(), "ScanMetadataFailures");
@@ -361,7 +366,7 @@ public class SearchAllBooksWorker extends MessageWorker {
             Tags2.updateTagsDB();
             if (isStopped()) return false;
             updateBookAnnotations();
-            return ScanOwnership.write(scanGeneration, this::isStopped, resumeState::delete);
+            return ScanOwnership.write(scanGeneration, this::isStopped, () -> { journal.finish(); resumeState.delete(); });
         } finally {
             Prefs.get().remove(errorID, 0);
             handler.removeCallbacksAndMessages(null);
@@ -451,7 +456,8 @@ public class SearchAllBooksWorker extends MessageWorker {
         CalibreLibraryIndex index = null;
         if (AppState.get().isUseCalibreDatabaseForScan) {
             try {
-                index = CalibreLibraryIndex.open(getApplicationContext(), root, this::isStopped);
+                index = CalibreLibraryIndex.open(getApplicationContext(), root, this::isStopped,
+                        parent -> journal.list(parent, this::isStopped));
             } catch (IOException unavailable) {
                 LOG.e(unavailable);
                 SafStateStore.get(getApplicationContext(), "CalibreDiscovery")
@@ -502,8 +508,7 @@ public class SearchAllBooksWorker extends MessageWorker {
                                          CalibreLibraryIndex index)
             throws IOException, InterruptedException {
         CalibreIndexedDiscovery.collect(folder, relative, output, sidecars, this::isStopped,
-                (parent, stopped) -> SafDocuments.list(getApplicationContext(), parent, stopped),
-                index, (batch, entries) -> publishSafBatch(rootPath, batch, entries, excluded, synced));
+                journal, index, (batch, entries) -> publishSafBatch(rootPath, batch, entries, excluded, synced));
     }
 
     protected EbookMeta readSafMetadataForScan(FileMeta found, SafOpfRegistry.Entry sidecar)
