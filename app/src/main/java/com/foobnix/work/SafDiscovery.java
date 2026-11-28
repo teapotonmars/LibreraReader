@@ -10,7 +10,6 @@ import com.foobnix.pdf.info.Tunables;
 import com.foobnix.pdf.info.io.SearchCore;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -37,15 +36,6 @@ final class SafDiscovery {
     interface BatchListener {
         void discovered(List<FileMeta> books, Map<String, SafOpfRegistry.Entry> sidecars)
                 throws IOException;
-    }
-
-    private static final class FolderResult {
-        final Uri folder;
-        final List<SafDocuments.Document> children;
-        FolderResult(Uri folder, List<SafDocuments.Document> children) {
-            this.folder = folder;
-            this.children = children;
-        }
     }
 
     static void collect(Context context, Uri root, List<FileMeta> output,
@@ -77,32 +67,28 @@ final class SafDiscovery {
                         Map<String, SafOpfRegistry.Entry> sidecars,
                         BooleanSupplier stopped, DirectoryListing listing, BatchListener listener)
             throws IOException, InterruptedException {
-        int parallelism = Math.max(1, Tunables.SAF_DISCOVERY_PARALLELISM);
+        // Nextcloud refreshes each directory asynchronously, so several listings can wait together.
+        int parallelism = "org.nextcloud.documents".equals(root.getAuthority())
+                ? Tunables.NEXTCLOUD_DISCOVERY_PARALLELISM : Tunables.SAF_DISCOVERY_PARALLELISM;
         ExecutorService workers = Executors.newFixedThreadPool(parallelism);
-        ExecutorCompletionService<FolderResult> completed = new ExecutorCompletionService<>(workers);
-        ArrayDeque<Uri> queued = new ArrayDeque<>();
+        ExecutorCompletionService<List<SafDocuments.Document>> completed = new ExecutorCompletionService<>(workers);
+        FolderQueue<Uri> queued = new FolderQueue<>();
         Set<Uri> visited = new HashSet<>();
         List<FileMeta> found = new ArrayList<>();
         Map<String, SafOpfRegistry.Entry> foundSidecars = new HashMap<>();
-        queued.add(root);
         visited.add(SafDocumentIdentity.canonical(root));
-        int pending = 0;
         try {
-            while (!queued.isEmpty() || pending != 0) {
+            if (stopped.getAsBoolean()) throw new IOException("SAF scan cancelled");
+            submitFolder(completed, root, listing, stopped);
+            int pending = 1;
+            while (pending != 0) {
                 if (stopped.getAsBoolean()) throw new IOException("SAF scan cancelled");
-                while (pending < parallelism && !queued.isEmpty()) {
-                    Uri folder = queued.remove();
-                    completed.submit(() -> new FolderResult(folder,
-                            listing.list(folder, () -> stopped.getAsBoolean()
-                                    || Thread.currentThread().isInterrupted())));
-                    pending++;
-                }
-                Future<FolderResult> next = completed.poll(100, TimeUnit.MILLISECONDS);
+                Future<List<SafDocuments.Document>> next = completed.poll(100, TimeUnit.MILLISECONDS);
                 if (next == null) continue;
                 pending--;
-                FolderResult result;
+                List<SafDocuments.Document> children;
                 try {
-                    result = next.get();
+                    children = next.get();
                 } catch (ExecutionException failed) {
                     Throwable cause = failed.getCause();
                     if (cause instanceof InterruptedException) throw (InterruptedException) cause;
@@ -111,15 +97,21 @@ final class SafDiscovery {
                 }
                 Map<String, SafOpfRegistry.Entry> batchSidecars = new HashMap<>();
                 List<FileMeta> batch = new ArrayList<>();
-                recordSidecars(result.children, batchSidecars);
-                for (SafDocuments.Document child : result.children) {
+                recordSidecars(children, batchSidecars);
+                for (SafDocuments.Document child : children) {
                     if (stopped.getAsBoolean()) throw new IOException("SAF scan cancelled");
                     if (child.directory) {
-                        if (visited.add(SafDocumentIdentity.canonical(child.uri))) queued.add(child.uri);
+                        if (visited.add(SafDocumentIdentity.canonical(child.uri))) queued.add(child.uri, child.modified);
                     } else if (child.name != null
                             && SearchCore.endWith(child.name, ExtUtils.seachExts)) {
                         batch.add(child.book());
                     }
+                }
+                // Keep provider requests in flight while this thread publishes books to the library.
+                while (pending < parallelism && !queued.isEmpty()) {
+                    if (stopped.getAsBoolean()) throw new IOException("SAF scan cancelled");
+                    submitFolder(completed, queued.remove(), listing, stopped);
+                    pending++;
                 }
                 if (!batch.isEmpty()) {
                     listener.discovered(batch, batchSidecars);
@@ -132,6 +124,12 @@ final class SafDiscovery {
             sidecars.putAll(foundSidecars);
             workers.shutdownNow();
         }
+    }
+
+    private static void submitFolder(ExecutorCompletionService<List<SafDocuments.Document>> completed, Uri folder,
+                                     DirectoryListing listing, BooleanSupplier stopped) {
+        completed.submit(() -> listing.list(folder,
+                () -> stopped.getAsBoolean() || Thread.currentThread().isInterrupted()));
     }
 
     static void recordSidecars(List<SafDocuments.Document> children,
