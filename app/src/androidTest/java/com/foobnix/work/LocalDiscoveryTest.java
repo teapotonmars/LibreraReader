@@ -44,6 +44,36 @@ public class LocalDiscoveryTest {
         }
     }
 
+    @Test public void publishesBooksFromNewestKnownFolderBeforeListingOlderFolders() throws Exception {
+        File root = new File(InstrumentationRegistry.getInstrumentation().getTargetContext()
+                .getCacheDir(), "ordered-scan-" + System.nanoTime());
+        File older = new File(root, "A");
+        File newer = new File(root, "Z");
+        File nested = new File(newer, "nested");
+        File book = new File(nested, "new.epub");
+        assertTrue(older.mkdirs());
+        assertTrue(nested.mkdirs());
+        try {
+            java.nio.file.Files.write(book.toPath(), new byte[]{1});
+            assertTrue(older.setLastModified(10000L));
+            assertTrue(newer.setLastModified(20000L));
+            assertTrue(nested.setLastModified(30000L));
+            List<String> events = new ArrayList<>();
+            LocalDiscovery.collectPartial(root, Collections.singletonList(".epub"), new ArrayList<>(),
+                    () -> false, folder -> {
+                        events.add(folder.getName());
+                        return folder.equals(root) ? new File[]{older, newer} : folder.listFiles();
+                    }, new java.util.HashSet<>(), batch -> events.add(batch.get(0).getTitle()));
+            assertEquals(java.util.Arrays.asList(root.getName(), "Z", "nested", "new.epub", "A"), events);
+        } finally {
+            book.delete();
+            nested.delete();
+            newer.delete();
+            older.delete();
+            root.delete();
+        }
+    }
+
     @Test public void unavailableSelectedRootIsNotAnEmptyLibrary() throws Exception {
         File absent = new File(InstrumentationRegistry.getInstrumentation().getTargetContext()
                 .getCacheDir(), "missing-scan-" + System.nanoTime());
