@@ -56,7 +56,7 @@ public final class TTSRecordDialog {
     private TTSRecordDialog(DocumentController controller) {
         this.controller = controller;
         this.context = controller.getActivity();
-        this.bookName = controller.getCurrentBook().getName();
+        this.bookName = controller.getBookDisplayName();
         this.pageCount = Math.max(1, controller.getPageCount());
     }
 
