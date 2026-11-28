@@ -33,6 +33,7 @@ import java.util.zip.ZipFile;
  */
 public class PageEstimate {
 
+    private static final double EPUB_MARKUP = 0.25;
     public static final int CHARS_PER_PAGE = 1800;
 
     /** The extensions of the formats whose pages are estimated. */
@@ -134,7 +135,7 @@ public class PageEstimate {
         }
         // The share of a byte that is markup, by format, measured on books of every format
         if (name.endsWith(".epub")) {
-            return zip(file, null, 0.25, bytesPerChar);
+            return zip(file, null, EPUB_MARKUP, bytesPerChar);
         } else if (name.endsWith(".docx")) {
             return zip(file, "word/document.xml", 1.3, bytesPerChar);
         } else if (name.endsWith(".odt")) {
@@ -161,31 +162,46 @@ public class PageEstimate {
      * entry, or every chapter of an EPUB; an EPUB of pictures alone, a comic, is a page a chapter.
      */
     private static long zip(File file, String entryName, double markup, double bytesPerChar) throws IOException {
-        long bytes = 0;
-        int documents = 0;
+        ZipText text = new ZipText(entryName);
         try (ZipFile zip = new ZipFile(file)) {
             Enumeration<? extends ZipEntry> entries = zip.entries();
             while (entries.hasMoreElements()) {
                 ZipEntry entry = entries.nextElement();
-                if (isText(entry, entryName)) {
-                    documents++;
-                    bytes += Math.max(0, entry.getSize());
-                }
+                if (!entry.isDirectory()) text.add(entry.getName(), entry.getSize());
             }
         }
-        long chars = (long) (bytes / (markup + bytesPerChar));
-        if (entryName == null && chars < (long) documents * CHARS_PER_PAGE / 4) {
-            // Chapters that hardly hold any text are pictures, a page each
-            return (long) documents * CHARS_PER_PAGE;
-        }
-        return chars;
+        return text.characters(markup, bytesPerChar);
     }
 
-    private static boolean isText(ZipEntry entry, String entryName) {
-        if (entry.isDirectory()) {
-            return false;
+    static final class ZipText {
+        private final String entryName;
+        private long bytes;
+        private int documents;
+
+        ZipText(String entryName) { this.entryName = entryName; }
+
+        void add(String name, long size) {
+            if (isText(name, entryName)) {
+                documents++;
+                bytes += Math.max(0, size);
+            }
         }
-        String name = entry.getName();
+
+        long characters(double markup, double bytesPerChar) {
+            long chars = (long) (bytes / (markup + bytesPerChar));
+            if (entryName == null && chars < (long) documents * CHARS_PER_PAGE / 4) {
+                // Chapters that hardly hold any text are pictures, a page each.
+                return (long) documents * CHARS_PER_PAGE;
+            }
+            return chars;
+        }
+
+        int epubPages(String lang, String sample) {
+            return pages(characters(EPUB_MARKUP, bytesPerChar(lang, sample)));
+        }
+    }
+
+    private static boolean isText(String name, String entryName) {
         if (entryName != null) {
             return entryName.equals(name);
         }
