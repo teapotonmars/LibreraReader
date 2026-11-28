@@ -13,6 +13,7 @@ import com.foobnix.android.utils.TxtUtils;
 import com.foobnix.mobi.parser.IOUtils;
 import com.foobnix.pdf.info.ExtUtils;
 import com.foobnix.pdf.info.model.BookCSS;
+import com.foobnix.pdf.info.BookCacheLeases;
 import com.foobnix.pdf.info.wrapper.MagicHelper;
 import com.foobnix.sys.ArchiveEntry;
 import com.foobnix.sys.ZipArchiveInputStream;
@@ -71,6 +72,15 @@ public class CacheZipUtils {
         CacheDir.createCacheDirs();
     }
 
+    /** Only configured app-owned locations; do not traverse unrelated image caches. */
+    public static void sweepAbandoned() {
+        for (File directory : new File[]{CACHE_BOOK_DIR, ATTACHMENTS_CACHE_DIR, CACHE_WEB, CACHE_RECENT, CACHE_TEMP}) {
+            if (directory != null) BookCacheLeases.sweepAbandoned(directory);
+        }
+        if (CacheDir.parent != null) for (CacheDir directory : CacheDir.values())
+            BookCacheLeases.sweepAbandoned(directory.getDir());
+    }
+
     public static void createAllCacheDirs() {
         if (!CACHE_BOOK_DIR.exists()) {
             CACHE_BOOK_DIR.mkdirs();
@@ -90,148 +100,25 @@ public class CacheZipUtils {
     }
 
     public static void emptyAllCacheDirs() {
-        CacheZipUtils.removeFiles(CacheZipUtils.CACHE_BOOK_DIR.listFiles());
+        pruneBookCache(CACHE_BOOK_DIR, -1);
+        clearTransientCaches();
+    }
+
+    public static void trimCachesOnOpen() {
+        pruneBookCache();
+        clearTransientCaches();
+    }
+
+    private static void clearTransientCaches() {
         CacheZipUtils.removeFiles(CacheZipUtils.CACHE_TEMP.listFiles());
         CacheZipUtils.removeFiles(CacheZipUtils.ATTACHMENTS_CACHE_DIR.listFiles());
         CacheZipUtils.removeFiles(CacheZipUtils.CACHE_WEB.listFiles());
         CacheZipUtils.removeFiles(CacheZipUtils.CACHE_RECENT.listFiles());
     }
 
-    // Where a cover is read out of a storage book that is not the one being read
-    private static final String SAF_COVER_DIR = ".cover";
-
-    /**
-     * A book on added storage is reached through a document provider, and the readers want a file
-     * to open it. So the book being read is copied here, and that copy is what is read.
-     * <p>
-     * The copy sits in a folder of its own named after the document and keeps the book's own name
-     * inside it. Both matter. The readers pick themselves by the extension, so the name has to be
-     * the book's; and the path has to be the same every time, because what the reader records
-     * about a book - what you marked, the engines' own caches - is filed under the path it was
-     * opened from. The position is filed under the book's name, so it outlives the copy.
-     * <p>
-     * Only the book opened last is kept: a library on added storage would otherwise end up stored
-     * twice over. The copy outlives {@link #emptyAllCacheDirs()}, which runs as a book is opened,
-     * so reopening the book being read costs nothing.
-     */
-    public static File getSafBookCopy(Context c, String uri, String displayName) {
-        if (CACHE_SAF_BOOKS == null || TxtUtils.isEmpty(displayName)) {
-            return null;
-        }
-        try {
-            File dir = new File(CACHE_SAF_BOOKS, Integer.toHexString(uri.hashCode()));
-            File dest = new File(dir, displayName);
-
-            keepOnlySafBook(dir);
-
-            if (!dir.isDirectory() && !dir.mkdirs()) {
-                return null;
-            }
-            // Which document the copy is of, so the history can name the book rather than the
-            // copy: the copy goes when another book is opened, and with the app
-            IO.writeString(new File(dir, SAF_URI_FILE), uri);
-
-            if (dest.isFile() && dest.length() > 0) {
-                return dest;
-            }
-
-            if (!copySafTo(c, uri, dest)) {
-                return null;
-            }
-            LOG.d("saf-book-copy", dest.getPath(), dest.length());
-            return dest;
-        } catch (Exception e) {
-            LOG.e(e);
-            return null;
-        }
-    }
-
-    /**
-     * The file a cover of a storage book is read from: the copy of the book being read if it is
-     * that book, otherwise a copy of its own to be thrown away with {@link #removeSafCoverCopy}
-     * once the cover is out. Either way it is under the copies' folder, so
-     * {@link #isSafBookCopy(String)} keeps it out of the library.
-     */
-    public static File getSafCoverCopy(Context c, String uri, String displayName) {
-        if (CACHE_SAF_BOOKS == null || TxtUtils.isEmpty(displayName)) {
-            return null;
-        }
-        try {
-            File reading = new File(new File(CACHE_SAF_BOOKS, Integer.toHexString(uri.hashCode())), displayName);
-            if (reading.isFile() && reading.length() > 0) {
-                return reading;
-            }
-            File dir = new File(CACHE_SAF_BOOKS, SAF_COVER_DIR);
-            if (!dir.isDirectory() && !dir.mkdirs()) {
-                return null;
-            }
-            File dest = new File(dir, Integer.toHexString(uri.hashCode()) + "-" + displayName);
-            return copySafTo(c, uri, dest) ? dest : null;
-        } catch (Exception e) {
-            LOG.e(e);
-            return null;
-        }
-    }
-
-    /** Throws away a copy made for a cover; the copy of the book being read is left alone. */
-    public static void removeSafCoverCopy(File copy) {
-        if (copy != null && copy.getParentFile() != null && SAF_COVER_DIR.equals(copy.getParentFile().getName())) {
-            copy.delete();
-        }
-    }
-
-    /**
-     * A copy of a storage document meant to be read once and thrown away with
-     * {@link #removeSafScanCopy(File)} - what the library scan reads a book's metadata out
-     * of. Unlike {@link #getSafBookCopy} nothing is kept, so a scan of a thousand books costs one
-     * book of disk rather than all of them.
-     */
-    public static File getSafScanCopy(Context c, String uri, String displayName) {
-        if (CACHE_TEMP == null || TxtUtils.isEmpty(displayName)) {
-            return null;
-        }
-        try {
-            File dir = new File(CACHE_TEMP, "SafScan");
-            if (!dir.isDirectory() && !dir.mkdirs()) {
-                return null;
-            }
-            File dest = new File(dir, displayName);
-            return copySafTo(c, uri, dest) ? dest : null;
-        } catch (Exception e) {
-            LOG.e(e);
-            return null;
-        }
-    }
-
-    public static void removeSafScanCopy(File copy) {
-        try {
-            if (copy != null) {
-                copy.delete();
-            }
-        } catch (Exception e) {
-            LOG.e(e);
-        }
-    }
-
-    // Written beside the copy and moved into place, so a copy that was cut short is never taken
-    // for a book.
-    private static boolean copySafTo(Context c, String uri, File dest) throws Exception {
-        InputStream in = c.getContentResolver().openInputStream(Uri.parse(uri));
-        if (in == null) {
-            return false;
-        }
-        File part = new File(dest.getParentFile(), dest.getName() + ".part");
-        copyFile(in, part);
-        if (part.renameTo(dest)) {
-            return true;
-        }
-        part.delete();
-        return false;
-    }
-
     private static final String SAF_URI_FILE = ".uri";
 
-    /** The document a copy made by {@link #getSafBookCopy} is of, or null when it is not known. */
+    /** The original document URI of a legacy provider copy, or null when it is not known. */
     public static String getSafUriOfCopy(String path) {
         if (!isSafBookCopy(path)) {
             return null;
@@ -266,19 +153,6 @@ public class CacheZipUtils {
         }
     }
 
-    // Every other book's copy goes; the covers' folder empties itself as each cover is read
-    private static void keepOnlySafBook(File keep) {
-        File[] dirs = CACHE_SAF_BOOKS.listFiles();
-        if (dirs == null) {
-            return;
-        }
-        for (File dir : dirs) {
-            if (!dir.getName().equals(keep.getName()) && !dir.getName().equals(SAF_COVER_DIR)) {
-                deleteDir(dir);
-            }
-        }
-    }
-
     public static void savaJavaCache(Object object, File file, int pageCount) {
         try {
             LOG.d("JavaCache save", object, file.getName());
@@ -292,7 +166,7 @@ public class CacheZipUtils {
             File[] files = CACHE_TEMP.listFiles();
             Arrays.sort(files, (f1, f2) -> Long.compare(f1.lastModified(), f2.lastModified()));
             if (files.length > 50) {
-                files[0].delete();
+                BookCacheLeases.evict(files[0]);
                 LOG.d("JavaCache save delete", files[0]);
             }
 
@@ -365,7 +239,7 @@ public class CacheZipUtils {
             }
             for (File file : files) {
                 if (file != null) {
-                    boolean result = file.delete();
+                    boolean result = BookCacheLeases.evict(file);
                     LOG.d("removeFile", file,result);
                 }
             }
@@ -388,7 +262,7 @@ public class CacheZipUtils {
 
                 if (file != null && !file.getName().startsWith(exept.getName())) {
                     if (file.isFile()) {
-                        file.delete();
+                        BookCacheLeases.evict(file);
                     }
                 }
             }
@@ -413,6 +287,24 @@ public class CacheZipUtils {
         } catch (Exception e) {
             LOG.e(e);
         }
+    }
+
+    private static final long BOOK_CACHE_SOFT_LIMIT_BYTES = 512L * 1024 * 1024;
+    public static void pruneBookCache() {
+        pruneBookCache(CACHE_BOOK_DIR, BOOK_CACHE_SOFT_LIMIT_BYTES);
+    }
+
+    static void pruneBookCache(File root, long limit) {
+        com.foobnix.pdf.info.CacheBudget.prune(root, limit, CacheZipUtils::cacheUnitKey);
+    }
+
+    static String cacheUnitKey(File file) {
+        String name = file.getName();
+        if (name.endsWith(".invalid")) return name.substring(0, name.length() - 8);
+        if (name.endsWith(".json")) return name.substring(0, name.length() - 5);
+        if (name.endsWith("-source")) return name.substring(0, name.length() - 7);
+        if (name.endsWith("-fixed.epub")) return name.substring(0, name.length() - 11);
+        return name;
     }
 
     public static Pair<Boolean, String> isSingleAndSupportEntry(String file) {
@@ -608,13 +500,7 @@ public class CacheZipUtils {
     }
 
     public static void deleteDir(File file) {
-        File[] contents = file.listFiles();
-        if (contents != null) {
-            for (File f : contents) {
-                deleteDir(f);
-            }
-        }
-        file.delete();
+        BookCacheLeases.evictTree(file);
     }
 
     public static void copyFile(File source, File dest) throws IOException {
