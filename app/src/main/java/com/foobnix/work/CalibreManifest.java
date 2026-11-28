@@ -124,7 +124,7 @@ final class CalibreManifest {
                 requireTable(db, "data", "book", "name", "format", "uncompressed_size");
                 try (Cursor rows = db.rawQuery("SELECT b.path, b.last_modified, b.has_cover, d.name, d.format, "
                          + "d.uncompressed_size FROM books b JOIN data d ON d.book=b.id "
-                         + "ORDER BY b.path, d.format", null)) {
+                         + "ORDER BY b.last_modified DESC, b.path, d.format", null)) {
                 while (rows.moveToNext()) {
                     if (stopped.getAsBoolean()) throw new IOException("Calibre scan cancelled");
                     String folder = rows.getString(0);
