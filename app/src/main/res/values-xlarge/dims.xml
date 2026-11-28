@@ -13,4 +13,5 @@
      <dimen name="title_h_adv">16sp</dimen>
      
 
+    <dimen name="wh_tts_floating_button">50dp</dimen>
 </resources>
