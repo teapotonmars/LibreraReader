@@ -148,6 +148,14 @@ public class CalibreLibraryIndexTest {
         assertEquals(500, result.size()); assertTrue(extracted.isEmpty()); assertEquals(1, queries);
         assertEquals(500, result.stream().map(FileMeta::getPath).distinct().count());
     }
+    @Test public void cachedScanKeepsTheMostRecentlyModifiedBookFirst() throws Exception {
+        baseline();
+        sql("UPDATE books SET last_modified='revision-2' WHERE id=499");
+        List<FileMeta> result = new ArrayList<>();
+        assertTrue(open().discoverCached(result, row -> {}));
+        assertEquals("Book499.epub", result.get(0).getTitle());
+    }
+
     @Test public void completeScannerTraversalBuildsReusableIndex() throws Exception {
         CalibreLibraryIndex index = open();
         List<FileMeta> scanned = new ArrayList<>();
