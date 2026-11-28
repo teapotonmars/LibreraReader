@@ -427,13 +427,14 @@ import java.util.Map;
                     String name;
 
                     if (ExtUtils.isExteralSD(info)) {
-                        name = ExtUtils.getExtSDDisplayName(getContext(), info);
+                        name = com.foobnix.pdf.info.SafPathLabels.displayName(getContext(), info);
                     } else {
                         name = new File(info).getName();
                     }
 
                     menu.getMenu()
                         .add(name)
+                        .setSafFolder(ExtUtils.isExteralSD(info) ? info : null)
                         .setOnMenuItemClickListener(new OnMenuItemClickListener() {
 
                             @Override public boolean onMenuItemClick(MenuItem item) {
@@ -491,7 +492,7 @@ import java.util.Map;
                         if (TxtUtils.isEmpty(saf)) {
                             continue;
                         }
-                        String fileName = DocumentsContract.getTreeDocumentId(Uri.parse(saf));
+                        String fileName = com.foobnix.pdf.info.SafPathLabels.displayName(getActivity(), saf);
                         // With all files access the folder is opened as the folder it stands for,
                         // and named as one - Internal storage/Download/Books - rather than browsed
                         // through the picker's grant under its picker name, primary:Download/Books.
@@ -499,6 +500,7 @@ import java.util.Map;
                         final String target = filePath != null ? filePath : saf;
                         menu.getMenu()
                             .add(filePath != null ? internalStorageLabel(filePath) : fileName)
+                            .setSafFolder(filePath == null ? saf : null)
                             .setOnMenuItemClickListener(new OnMenuItemClickListener() {
 
                                 @Override public boolean onMenuItemClick(MenuItem item) {
@@ -535,13 +537,14 @@ import java.util.Map;
                     String name;
 
                     if (ExtUtils.isExteralSD(info)) {
-                        name = ExtUtils.getExtSDDisplayName(getContext(), info);
+                        name = com.foobnix.pdf.info.SafPathLabels.displayName(getContext(), info);
                     } else {
                         name = new File(info).getName();
                     }
 
                     menu.getMenu()
                         .add(name)
+                        .setSafFolder(ExtUtils.isExteralSD(info) ? info : null)
                         .setOnMenuItemClickListener(new OnMenuItemClickListener() {
 
                             @Override public boolean onMenuItemClick(MenuItem item) {
@@ -976,6 +979,7 @@ import java.util.Map;
                 childrenUri = ExtUtils.getChildUri(getContext(), uri);
 
                 if (childrenUri != null) {
+                    java.util.Map<Uri, String> childNames = new java.util.LinkedHashMap<>();
 
                     LOG.d("newNode uri >> ", uri);
                     LOG.d("newNode childrenUri >> ", childrenUri);
@@ -992,7 +996,7 @@ import java.util.Map;
                             null, null, null); //
                     final boolean isDisplayAll = AppState.get().isDisplayAllFilesInFolder;
                     try {
-                        while (childCursor.moveToNext()) {
+                        while (childCursor != null && childCursor.moveToNext()) {
                             String COLUMN_DISPLAY_NAME = childCursor.getString(0);
                             String COLUMN_DOCUMENT_ID = childCursor.getString(1);
                             String COLUMN_LAST_MODIFIED = childCursor.getString(2);
@@ -1017,6 +1021,7 @@ import java.util.Map;
                             meta.setAuthor(SearchFragment2.EMPTY_ID);
 
                             final Uri newNode = DocumentsContract.buildDocumentUriUsingTree(uri, COLUMN_DOCUMENT_ID);
+                            childNames.put(newNode, COLUMN_DISPLAY_NAME);
                             meta.setPath(newNode.toString());
 
                             if (isDir) {
@@ -1040,6 +1045,7 @@ import java.util.Map;
                                     LOG.e(e);
                                 }
                                 meta.setExt(ExtUtils.getFileExtension(COLUMN_DISPLAY_NAME));
+                                meta.setPathTxt(COLUMN_DISPLAY_NAME);
 
                                 if (BookType.FB2.is(COLUMN_DISPLAY_NAME)) {
                                     meta.setTitle(TxtUtils.encode1251(COLUMN_DISPLAY_NAME));
@@ -1057,6 +1063,7 @@ import java.util.Map;
                     } finally {
                         closeQuietly(childCursor);
                     }
+                    com.foobnix.pdf.info.SafPathLabels.rememberChildren(getContext(), uri, childNames);
                 }
                 return items;
 
@@ -1242,10 +1249,8 @@ import java.util.Map;
         }
 
         if (ExtUtils.isExteralSD(AppState.get().displayPath)) {
-            String id = ExtUtils.getExtSDDisplayName(getContext(), AppState.get().displayPath);
-
             TextView slash = new TextView(getActivity());
-            slash.setText(id);
+            com.foobnix.pdf.info.SafPathLabels.bindLocation(slash, AppState.get().displayPath);
             slash.setTextColor(ContextCompat.getColor(requireContext(), R.color.white));
             paths.addView(slash);
         } else {

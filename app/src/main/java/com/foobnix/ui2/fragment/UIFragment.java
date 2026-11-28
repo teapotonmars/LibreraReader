@@ -104,6 +104,11 @@ public abstract class UIFragment<T> extends Fragment {
     };
 
     volatile boolean inProgress = false;
+    private boolean fastScrolling;
+
+    protected boolean isListScrolling() {
+        return fastScrolling || recyclerView.getScrollState() != RecyclerView.SCROLL_STATE_IDLE;
+    }
 
     public abstract Pair<Integer, Integer> getNameAndIconRes();
 
@@ -132,6 +137,7 @@ public abstract class UIFragment<T> extends Fragment {
 
                 @Override
                 public void onFastScrollStop() {
+                    fastScrolling = false;
                     IMG.resumeRequests(getContext());
                     if (MainTabs2.isPullToRefreshEnable(getActivity(), swipeRefreshLayout)) {
                         if (swipeRefreshLayout != null) {
@@ -142,6 +148,7 @@ public abstract class UIFragment<T> extends Fragment {
 
                 @Override
                 public void onFastScrollStart() {
+                    fastScrolling = true;
                     IMG.pauseRequests(getContext());
                     if (swipeRefreshLayout != null) {
                         swipeRefreshLayout.setEnabled(false);
@@ -641,6 +648,7 @@ public abstract class UIFragment<T> extends Fragment {
 
     @Override
     public void onDestroyView() {
+        fastScrolling = false;
         populateGeneration++;
         populateAgain = true;
         handler.removeCallbacks(showProgress);
