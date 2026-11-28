@@ -26,6 +26,10 @@ public abstract class AbstractCodecDocument implements CodecDocument {
         sourceLeases.computeIfAbsent(file, BookCacheLeases::acquire);
     }
 
+    public synchronized boolean retainsSource(String path) {
+        return path != null && sourceLeases.containsKey(new File(path));
+    }
+
     private synchronized void releaseSources() {
         for (AutoCloseable lease : sourceLeases.values()) {
             try { lease.close(); } catch (Exception e) { LOG.e(e); }

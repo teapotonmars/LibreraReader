@@ -17,6 +17,7 @@ import org.json.JSONArray;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,6 +40,7 @@ final class CalibreLibraryIndex {
     private final String sourceRevision;
     private final List<String> formats;
     private final Map<String, String> folders = new ConcurrentHashMap<>();
+    private final Map<String, String> metadataRevisions = new ConcurrentHashMap<>();
     private final Map<String, FileMeta> files = new ConcurrentHashMap<>();
     private final Map<String, SafOpfRegistry.Entry> sidecars = new ConcurrentHashMap<>();
     private final Set<String> changedPaths = ConcurrentHashMap.newKeySet();
@@ -48,9 +50,15 @@ final class CalibreLibraryIndex {
     private final Set<String> inspectedSidecars = ConcurrentHashMap.newKeySet();
 
     Map<String, Uri> foldersToCheck() {
-        Map<String, Uri> result = new HashMap<>();
+        FolderQueue<SafDocuments.Document> queued = new FolderQueue<>();
         for (SafDocuments.Document document : rootDocuments) {
-            if (document.directory && checkedAuthors.contains(document.name)) result.put(document.name, document.uri);
+            if (document.directory && checkedAuthors.contains(document.name))
+                queued.add(document, document.modified);
+        }
+        Map<String, Uri> result = new LinkedHashMap<>();
+        while (!queued.isEmpty()) {
+            SafDocuments.Document document = queued.remove();
+            result.put(document.name, document.uri);
         }
         return result;
     }
@@ -114,18 +122,15 @@ final class CalibreLibraryIndex {
     }
     void file(String relativePath, FileMeta book) {
         files.put(relativePath, book);
+        String revision = revision(relativePath);
+        if (!revision.isEmpty()) metadataRevisions.put(book.getPath(), revision);
         if (revisedFiles.contains(relativePath)) changedPaths.add(book.getPath());
     }
     Set<String> changedPaths() { return changedPaths; }
     Map<String, SafOpfRegistry.Entry> sidecars() { return new HashMap<>(sidecars); }
 
     Map<String, String> metadataRevisions() {
-        Map<String, String> result = new HashMap<>();
-        for (Map.Entry<String, FileMeta> entry : files.entrySet()) {
-            String revision = revision(entry.getKey());
-            if (!revision.isEmpty()) result.put(entry.getValue().getPath(), revision);
-        }
-        return result;
+        return java.util.Collections.unmodifiableMap(metadataRevisions);
     }
 
     Map<String, SafOpfRegistry.Entry> sidecarsWithUninspectedFallback(List<FileMeta> books) {
@@ -141,6 +146,7 @@ final class CalibreLibraryIndex {
     /** Failed fast discovery is speculative; full traversal must start from observed folders. */
     void resetForFullTraversal() {
         files.clear();
+        metadataRevisions.clear();
         sidecars.clear();
         changedPaths.clear();
         checkedAuthors.clear();
@@ -226,7 +232,7 @@ final class CalibreLibraryIndex {
                     row.setExt(ExtUtils.getFileExtension(name));
                     row.setSize(saved.has("size") ? saved.getLong("size") : null);
                     row.setDate(saved.has("date") ? saved.getLong("date") : null);
-                    files.put(relative, row);
+                    file(relative, row);
                 }
             }
             // Resolve a few changed folders at a time, never enqueue all books or download ebooks.
@@ -236,12 +242,18 @@ final class CalibreLibraryIndex {
             }, rows -> rows.forEach(discovered));
             if (!complete) throw new IOException("Calibre scan cancelled");
             if (stopped.getAsBoolean()) throw new IOException("Calibre scan cancelled");
-            result.addAll(files.values());
+            for (CalibreManifest.Book book : manifest.books.values()) {
+                for (String name : book.filenames) {
+                    FileMeta row = files.get(book.folder + "/" + name);
+                    if (row != null) result.add(row);
+                }
+            }
             Log.i("SafScan", "Calibre index books=" + files.size() + " changed folders=" + changed.size()
                     + " author folders to check=" + foldersToCheck().size());
             return true;
         } catch (JSONException corrupt) {
             files.clear();
+            metadataRevisions.clear();
             folders.clear();
             folders.put("", root.toString());
             SafStateStore.get(context, "CalibreDiscovery").edit()
@@ -281,7 +293,7 @@ final class CalibreLibraryIndex {
             if (document == null) throw new IOException("Calibre format is not available yet: " + book.folder + "/" + name);
             FileMeta row = document.book();
             String relative = book.folder + "/" + name;
-            files.put(relative, row);
+            file(relative, row);
             changedPaths.add(row.getPath());
             inspectedSidecars.add(row.getPath());
             SafOpfRegistry.Entry sidecar = inspected.get(row.getPath());
