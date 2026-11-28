@@ -2,6 +2,13 @@ package com.foobnix.pdf.info;
 
 import androidx.test.platform.app.InstrumentationRegistry;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.ParcelFileDescriptor;
+import android.os.ProxyFileDescriptorCallback;
+import android.os.storage.StorageManager;
+import androidx.test.filters.SdkSuppress;
+import com.foobnix.ext.EpubExtractor;
 import org.junit.Test;
 import java.io.File;
 import java.nio.file.Files;
@@ -58,6 +65,42 @@ public class SafFileLinkTest {
             BookCacheLeases.sweepAbandoned(context.getCacheDir());
             assertArrayEquals(new byte[]{1, 2}, Files.readAllBytes(link.file.toPath()));
         } finally { source.delete(); }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 26)
+    public void epubMetadataCanBeReadThroughAProviderProxy() throws Exception {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var context = instrumentation.getTargetContext();
+        byte[] book;
+        try (var input = instrumentation.getContext().getAssets().open("reader-fixtures/book.epub")) {
+            book = com.foobnix.mobi.parser.IOUtils.toByteArray(input);
+        }
+        var callback = new ProxyFileDescriptorCallback() {
+            @Override public long onGetSize() { return book.length; }
+            @Override public int onRead(long offset, int size, byte[] data) {
+                if (offset >= book.length) return 0;
+                int count = Math.min(size, book.length - (int) offset);
+                System.arraycopy(book, (int) offset, data, 0, count);
+                return count;
+            }
+            @Override public void onRelease() {}
+        };
+        HandlerThread thread = new HandlerThread("Test EPUB provider");
+        thread.start();
+        try {
+            ParcelFileDescriptor descriptor = context.getSystemService(StorageManager.class)
+                    .openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, callback, new Handler(thread.getLooper()));
+            File path;
+            try (SafFileLink link = new SafFileLink(context, descriptor, "Title - Author.epub")) {
+                path = link.file;
+                var metadata = EpubExtractor.get().getBookMetaInformation(path.getPath());
+                assertEquals("Disposable fixture", metadata.getTitle());
+                assertEquals("Test Author", metadata.getAuthor());
+            }
+            assertFalse(path.exists());
+        } finally {
+            thread.quitSafely();
+        }
     }
 
 }
