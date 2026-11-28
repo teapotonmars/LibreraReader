@@ -625,6 +625,7 @@
    <string name="go_to_the_folder">转到文件夹</string>
    <string name="you_should_enable_allow_battery">您应该启用“电池” > “允许后台活动”以在后台收听</string>
    <string name="use_calibre_metadata">使用Calibre metadata.opf</string>
+   <string name="use_calibre_database">使用Calibre metadata.db</string>
    <string name="icons_only">仅图标</string>
    <string name="migration">迁移</string>
    <string name="please_backup1">我们建议您在迁移之前备份(导出)</string>

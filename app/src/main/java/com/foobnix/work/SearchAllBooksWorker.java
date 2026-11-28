@@ -32,12 +32,12 @@ import com.foobnix.model.SimpleMeta;
 import com.foobnix.model.Tags2;
 import com.foobnix.pdf.info.Clouds;
 import com.foobnix.pdf.info.ExtUtils;
+import com.foobnix.pdf.info.SafStateStore;
 import com.foobnix.pdf.info.IMG;
 import com.foobnix.pdf.info.Prefs;
 import com.foobnix.pdf.info.SafFileLink;
 import com.foobnix.pdf.info.SafDocumentIdentity;
 import com.foobnix.pdf.info.SafOpfRegistry;
-import com.foobnix.pdf.info.SafStateStore;
 import com.foobnix.pdf.info.io.SearchCore;
 import com.foobnix.pdf.info.model.BookCSS;
 import com.foobnix.sys.ImageExtractor;
@@ -57,6 +57,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
 
 
 public class SearchAllBooksWorker extends MessageWorker {
@@ -64,6 +65,31 @@ public class SearchAllBooksWorker extends MessageWorker {
     Handler handler;
     List<FileMeta> itemsMeta;
     private long scanGeneration;
+
+    static final class MetadataTask {
+        final FileMeta found, baseline;
+        final SafOpfRegistry.Entry sidecar;
+        final String revision, revisionKey;
+        MetadataTask(FileMeta found, FileMeta baseline, SafOpfRegistry.Entry sidecar,
+                     String revision, String revisionKey) {
+            this.found = found;
+            this.baseline = baseline;
+            this.sidecar = sidecar;
+            this.revision = revision;
+            this.revisionKey = revisionKey;
+        }
+    }
+
+    static final class MetadataResult {
+        final MetadataTask task;
+        final FileMeta extracted;
+        final boolean extractionSucceeded;
+        MetadataResult(MetadataTask task, FileMeta extracted, boolean extractionSucceeded) {
+            this.task = task;
+            this.extracted = extracted;
+            this.extractionSucceeded = extractionSucceeded;
+        }
+    }
 
     public SearchAllBooksWorker(@NonNull Context context, @NonNull WorkerParameters workerParams) {
         super(context, workerParams);
@@ -139,14 +165,22 @@ public class SearchAllBooksWorker extends MessageWorker {
             AppProfile.init(getApplicationContext());
             if (!ScanOwnership.write(scanGeneration, this::isStopped,
                     AppDB.get()::migrateAllSafRows)) return false;
+            String metadataSettings = MetadataRefreshPolicy.settingsKey();
+            SafStateStore metadataPreferences = SafStateStore.get(getApplicationContext(), "ScanMetadataRevisions");
+            SafStateStore failures = SafStateStore.get(getApplicationContext(), "ScanMetadataFailures");
+            String profileKey = AppProfile.getCurrent() + "|";
+            Map<String, String> manifestRevisions = new HashMap<>();
             ImageExtractor.clearErrors();
             itemsMeta = java.util.Collections.synchronizedList(new LinkedList<>());
             SafOpfRegistry.restore(getApplicationContext());
             Map<String, SafOpfRegistry.Entry> sidecars = new HashMap<>();
             Map<String, FileMeta> before = new HashMap<>();
             for (FileMeta row : AppDB.get().scanSnapshot()) before.put(row.getPath(), row);
+            List<SimpleMeta> excluded = AppData.get().getAllExcluded();
+            List<FileMeta> synced = AppData.get().getAllSyncBooks();
             Set<String> completedRoots = new HashSet<>();
             Set<String> incompleteLocal = new HashSet<>();
+            Set<String> forcedMetadata = new HashSet<>();
             Map<String, Set<String>> safMembership = new HashMap<>();
             handler.post(timer);
             for (String path : AppProfile.libraryFolders()) {
@@ -154,10 +188,17 @@ public class SearchAllBooksWorker extends MessageWorker {
                 try {
                 if (ExtUtils.isExteralSD(path)) {
                     List<FileMeta> fromRoot = new ArrayList<>();
+                    Map<String, SafOpfRegistry.Entry> rootSidecars = new HashMap<>();
                     try {
-                    SafDiscovery.collect(getApplicationContext(), Uri.parse(path), fromRoot,
-                            sidecars, this::isStopped);
-                    } finally { itemsMeta.addAll(fromRoot); }
+                        scanSafRoot(path, fromRoot, rootSidecars, excluded, synced,
+                                forcedMetadata, manifestRevisions);
+                    } finally {
+                        // Confirmed partial discoveries still deserve metadata, but never certify removal.
+                        sidecars.putAll(rootSidecars);
+                        itemsMeta.addAll(fromRoot);
+                        ScanOwnership.write(scanGeneration, () -> false,
+                                () -> SafOpfRegistry.save(getApplicationContext()));
+                    }
                     Set<String> paths = new HashSet<>();
                     for (FileMeta row : fromRoot) paths.add(row.getPath());
                     safMembership.put(path, paths);
@@ -206,8 +247,6 @@ public class SearchAllBooksWorker extends MessageWorker {
             for (FileMeta row : itemsMeta) unique.putIfAbsent(row.getPath(), row);
             itemsMeta.clear();
             itemsMeta.addAll(unique.values());
-            List<SimpleMeta> excluded = AppData.get().getAllExcluded();
-            List<FileMeta> synced = AppData.get().getAllSyncBooks();
             if (!ScanMembership.apply(itemsMeta, excluded, synced, this::isStopped)) return false;
             if (!ScanOwnership.write(scanGeneration, this::isStopped, () -> {
                 updateCompletedSidecars(getApplicationContext(), itemsMeta, sidecars);
@@ -215,14 +254,23 @@ public class SearchAllBooksWorker extends MessageWorker {
             })) return false;
             if (!ScanOwnership.write(scanGeneration, this::isStopped, () -> {
                 Set<String> retained = new HashSet<>();
-                for (FileMeta row : AppDB.get().scanSnapshot()) retained.add(row.getPath());
+                Set<String> retainedRevisions = new HashSet<>();
+                for (FileMeta row : AppDB.get().scanSnapshot()) {
+                    retained.add(row.getPath());
+                    retainedRevisions.add(profileKey + row.getPath());
+                }
                 SafStateStore.get(getApplicationContext(), "SafSidecars").retain(retained);
+                SafStateStore.get(getApplicationContext(), "ScanMetadataRevisions").retain(retainedRevisions);
+                SafStateStore.get(getApplicationContext(), "ScanMetadataFailures").retain(retainedRevisions);
             })) return false;
             handler.removeCallbacks(timer);
             if (!ScanOwnership.isCurrent(scanGeneration, this::isStopped)) return false;
             handler.post(refreshTimer);
+            List<MetadataTask> metadataWork = new ArrayList<>();
+            Set<String> queuedMetadataPaths = new HashSet<>();
             for (FileMeta found : itemsMeta) {
-                if (isStopped()) return false;
+                if (!ScanOwnership.isCurrent(scanGeneration, this::isStopped)) return false;
+                if (!queuedMetadataPaths.add(found.getPath())) continue;
                 FileMeta baseline = before.get(found.getPath());
                 if (baseline == null) {
                     baseline = new FileMeta(found.getPath());
@@ -236,11 +284,41 @@ public class SearchAllBooksWorker extends MessageWorker {
                 }
                 if (ExtUtils.isExteralSD(found.getPath()) && baseline.getState() == null)
                     baseline.setState(FileMetaCore.STATE_BASIC);
-                if (ExtUtils.isExteralSD(found.getPath())) {
-                    if (!publishSafMetadata(found, baseline, sidecars.get(found.getPath()),
-                            scanGeneration, this::isStopped)) return false;
-                } else if (!publishLocalMetadata(found, baseline,
-                        scanGeneration, this::isStopped)) return false;
+                String revision = MetadataRefreshPolicy.revision(found,
+                        sidecars.get(found.getPath()), metadataSettings,
+                        manifestRevisions.get(found.getPath()));
+                String revisionKey = profileKey + found.getPath();
+                if (!forcedMetadata.contains(found.getPath())
+                        && metadataSettings.equals(MetadataRefreshPolicy.settingsKey())
+                        && !MetadataRefreshPolicy.needsExtraction(baseline,
+                                metadataPreferences.getString(revisionKey, null), revision)) continue;
+                if (!MetadataRefreshPolicy.retryDue(failures.getString(revisionKey, null), revision,
+                        System.currentTimeMillis())) continue;
+                metadataWork.add(new MetadataTask(found, baseline, sidecars.get(found.getPath()),
+                        revision, revisionKey));
+            }
+            try {
+                if (!BoundedTasks.run(metadataWork,
+                        com.foobnix.pdf.info.Tunables.METADATA_EXTRACTION_PARALLELISM,
+                        () -> !ScanOwnership.isCurrent(scanGeneration, this::isStopped),
+                        this::extractMetadata, result -> {
+                            publishMetadataResult(scanGeneration, this::isStopped,
+                                    result.extracted, result.task.baseline, result.extractionSucceeded,
+                                    metadataPreferences, result.task.revisionKey,
+                                    result.task.revision, metadataSettings);
+                            ScanOwnership.write(scanGeneration, this::isStopped, () -> {
+                                if (!metadataSettings.equals(MetadataRefreshPolicy.settingsKey())) return;
+                                SafStateStore.Editor edit = failures.edit();
+                                if (result.extractionSucceeded) edit.remove(result.task.revisionKey);
+                                else edit.putString(result.task.revisionKey,
+                                        MetadataRefreshPolicy.failedRevision(failures.getString(result.task.revisionKey, null),
+                                                result.task.revision, System.currentTimeMillis()));
+                                edit.commit();
+                            });
+                        })) return false;
+            } catch (ExecutionException failed) {
+                LOG.e(failed);
+                return false;
             }
             itemsMeta.clear();
             handler.removeCallbacks(refreshTimer);
@@ -251,54 +329,12 @@ public class SearchAllBooksWorker extends MessageWorker {
             Tags2.updateTagsDB();
             if (isStopped()) return false;
             updateBookAnnotations();
-            return ScanOwnership.isCurrent(scanGeneration, this::isStopped);
+            return ScanOwnership.write(scanGeneration, this::isStopped,
+                    () -> CoverWarmupWorker.run(getApplicationContext()));
         } finally {
             Prefs.get().remove(errorID, 0);
             handler.removeCallbacksAndMessages(null);
         }
-    }
-
-    boolean publishLocalMetadata(FileMeta found, FileMeta baseline, long owner,
-                                 java.util.function.BooleanSupplier stopped) {
-        FileMeta extracted = new FileMeta(found.getPath());
-        File file = new File(found.getPath());
-        FileMetaCore.get().upadteBasicMeta(extracted, file);
-        boolean extractionSucceeded = false;
-        try {
-            EbookMeta metadata = readLocalMetadata(file);
-            FileMetaCore.get().udpateFullMeta(extracted, metadata);
-            extractionSucceeded = true;
-        } catch (Exception failure) { LOG.e(failure); }
-        boolean completed = extractionSucceeded;
-        return ScanOwnership.write(owner, stopped,
-                () -> AppDB.get().updateScannedMetadata(extracted, baseline, completed));
-    }
-
-    boolean publishSafMetadata(FileMeta found, FileMeta baseline, long owner,
-                               java.util.function.BooleanSupplier stopped) {
-        return publishSafMetadata(found, baseline, null, owner, stopped);
-    }
-
-    boolean publishSafMetadata(FileMeta found, FileMeta baseline, SafOpfRegistry.Entry sidecar,
-                               long owner, java.util.function.BooleanSupplier stopped) {
-        FileMeta extracted = new FileMeta(found.getPath());
-        extracted.setTitle(found.getTitle());
-        extracted.setPathTxt(found.getPathTxt());
-        extracted.setSize(found.getSize());
-        extracted.setDate(found.getDate());
-        extracted.setExt(found.getExt());
-        extracted.setState(FileMetaCore.STATE_BASIC);
-        boolean extractionSucceeded = false;
-        try {
-            EbookMeta metadata = readSafMetadataForScan(found, sidecar);
-            FileMetaCore.get().udpateFullMeta(extracted, metadata);
-            if (TxtUtils.isEmpty(extracted.getTitle()) || extracted.getTitle().startsWith("saf_"))
-                extracted.setTitle(found.getTitle());
-            extractionSucceeded = true;
-        } catch (Exception failure) { LOG.e(failure); }
-        boolean completed = extractionSucceeded;
-        return ScanOwnership.write(owner, stopped,
-                () -> AppDB.get().updateScannedMetadata(extracted, baseline, completed));
     }
 
     protected EbookMeta readSafMetadataForScan(FileMeta found) throws Exception {
@@ -308,8 +344,140 @@ public class SearchAllBooksWorker extends MessageWorker {
         }
     }
 
+    MetadataResult extractMetadata(MetadataTask task) {
+        FileMeta found = task.found;
+        FileMeta extracted = new FileMeta(found.getPath());
+        boolean extractionSucceeded = false;
+        if (ExtUtils.isExteralSD(found.getPath())) {
+            extracted.setTitle(found.getTitle());
+            extracted.setPathTxt(found.getPathTxt());
+            extracted.setSize(found.getSize());
+            extracted.setDate(found.getDate());
+            extracted.setExt(found.getExt());
+            extracted.setState(FileMetaCore.STATE_BASIC);
+            try {
+                EbookMeta metadata = readSafMetadataForScan(found, task.sidecar);
+                FileMetaCore.get().udpateFullMeta(extracted, metadata);
+                if (TxtUtils.isEmpty(extracted.getTitle()) || extracted.getTitle().startsWith("saf_"))
+                    extracted.setTitle(found.getTitle());
+                extractionSucceeded = true;
+            } catch (Exception failure) { LOG.e(failure); }
+        } else {
+            FileMetaCore.get().upadteBasicMeta(extracted, new File(found.getPath()));
+            try {
+                EbookMeta metadata = readLocalMetadata(new File(found.getPath()));
+                FileMetaCore.get().udpateFullMeta(extracted, metadata);
+                extractionSucceeded = true;
+            } catch (Exception failure) { LOG.e(failure); }
+        }
+        return new MetadataResult(task, extracted, extractionSucceeded);
+    }
+
+    static boolean publishMetadataResult(long owner, java.util.function.BooleanSupplier stopped,
+                                         FileMeta extracted, FileMeta baseline, boolean extractionSucceeded,
+                                         SafStateStore preferences, String key, String revision,
+                                         String settings) {
+        return ScanOwnership.write(owner, stopped, () -> {
+            if (!settings.equals(MetadataRefreshPolicy.settingsKey())) return;
+            AppDB.get().updateScannedMetadata(extracted, baseline, extractionSucceeded);
+            // An unacknowledged success is harmless: the next scan extracts once more.
+            if (extractionSucceeded && revision != null)
+                preferences.edit().putString(key, revision).commit();
+        });
+    }
+
+    private void publishSafBatch(String root, List<FileMeta> batch,
+                                 Map<String, SafOpfRegistry.Entry> entries,
+                                 List<SimpleMeta> excluded, List<FileMeta> synced) throws IOException {
+        if (!ScanMembership.apply(batch, excluded, synced, this::isStopped))
+            throw new IOException("SAF scan cancelled");
+        if (!ScanOwnership.write(scanGeneration, this::isStopped, () -> {
+            updateCompletedSidecars(getApplicationContext(), batch, entries);
+            AppDB.get().publishDiscoveredBooks(root, batch);
+            sendScanBatch();
+        })) throw new IOException("SAF scan replaced");
+    }
+
+    static void updateCompletedSidecars(Context context, List<FileMeta> books,
+                                        Map<String, SafOpfRegistry.Entry> sidecars) {
+        SafOpfRegistry.save(context);
+        Map<String, SafOpfRegistry.Entry> batch = new java.util.LinkedHashMap<>();
+        for (FileMeta book : books) {
+            if (!ExtUtils.isExteralSD(book.getPath())) continue;
+            SafOpfRegistry.Entry entry = sidecars.get(book.getPath());
+            batch.put(book.getPath(), entry);
+            book.setSafSidecarRevision(entry == null ? "" : entry.revision);
+        }
+        SafOpfRegistry.updateAll(batch);
+    }
+
+    protected void scanSafRoot(String rootPath, List<FileMeta> output,
+                             Map<String, SafOpfRegistry.Entry> sidecars,
+                             List<SimpleMeta> excluded, List<FileMeta> synced,
+                             Set<String> forcedMetadata, Map<String, String> manifestRevisions)
+            throws IOException, InterruptedException {
+        Uri root = Uri.parse(rootPath);
+        CalibreLibraryIndex index = null;
+        if (AppState.get().isUseCalibreDatabaseForScan) {
+            try {
+                index = CalibreLibraryIndex.open(getApplicationContext(), root, this::isStopped);
+            } catch (IOException unavailable) {
+                LOG.e(unavailable);
+                SafStateStore.get(getApplicationContext(), "CalibreDiscovery")
+                        .edit().remove(rootPath).commit();
+            }
+        }
+        if (index != null) {
+            try {
+                CalibreLibraryIndex cachedIndex = index;
+                List<FileMeta> cached = new ArrayList<>();
+                boolean reused = index.discoverCached(cached, found -> {
+                    try {
+                        publishSafBatch(rootPath, java.util.Collections.singletonList(found),
+                                cachedIndex.sidecars(), excluded, synced);
+                    } catch (IOException replaced) { throw new java.io.UncheckedIOException(replaced); }
+                });
+                if (reused) {
+                    sidecars.putAll(index.sidecarsWithUninspectedFallback(cached));
+                    publishSafBatch(rootPath, cached, sidecars, excluded, synced);
+                    output.addAll(cached);
+                    for (Map.Entry<String, Uri> author : index.foldersToCheck().entrySet())
+                        collectIndexedSafFolder(rootPath, author.getValue(), author.getKey(),
+                                output, sidecars, excluded, synced, index);
+                    forcedMetadata.addAll(index.changedPaths());
+                    manifestRevisions.putAll(index.metadataRevisions());
+                    if (!ScanOwnership.write(scanGeneration, this::isStopped, index::save))
+                        throw new IOException("SAF scan replaced");
+                    return;
+                }
+            } catch (IOException invalid) {
+                if (!ScanOwnership.isCurrent(scanGeneration, this::isStopped)) throw invalid;
+                LOG.e(invalid);
+                output.clear();
+                sidecars.clear();
+                index.resetForFullTraversal();
+            }
+        }
+        collectIndexedSafFolder(rootPath, root, "", output, sidecars, excluded, synced, index);
+        if (index != null) manifestRevisions.putAll(index.metadataRevisions());
+        if (index != null && !ScanOwnership.write(scanGeneration, this::isStopped, index::save))
+            throw new IOException("SAF scan replaced");
+    }
+
+    private void collectIndexedSafFolder(String rootPath, Uri folder, String relative,
+                                         List<FileMeta> output,
+                                         Map<String, SafOpfRegistry.Entry> sidecars,
+                                         List<SimpleMeta> excluded, List<FileMeta> synced,
+                                         CalibreLibraryIndex index)
+            throws IOException, InterruptedException {
+        CalibreIndexedDiscovery.collect(folder, relative, output, sidecars, this::isStopped,
+                (parent, stopped) -> SafDocuments.list(getApplicationContext(), parent, stopped),
+                index, (batch, entries) -> publishSafBatch(rootPath, batch, entries, excluded, synced));
+    }
+
     protected EbookMeta readSafMetadataForScan(FileMeta found, SafOpfRegistry.Entry sidecar)
             throws Exception {
+
         if (AppState.get().isUseCalibreOpf
                 && !AppState.get().isShowOnlyOriginalFileNames && sidecar != null) {
             try (InputStream input = SafDocumentIdentity.openInputStream(
@@ -376,18 +544,5 @@ public class SearchAllBooksWorker extends MessageWorker {
         }
     };
 
-
-    static void updateCompletedSidecars(Context context, List<FileMeta> books,
-                                        Map<String, SafOpfRegistry.Entry> sidecars) {
-        SafOpfRegistry.save(context);
-        Map<String, SafOpfRegistry.Entry> batch = new java.util.LinkedHashMap<>();
-        for (FileMeta book : books) {
-            if (!ExtUtils.isExteralSD(book.getPath())) continue;
-            SafOpfRegistry.Entry entry = sidecars.get(book.getPath());
-            batch.put(book.getPath(), entry);
-            book.setSafSidecarRevision(entry == null ? "" : entry.revision);
-        }
-        SafOpfRegistry.updateAll(batch);
-    }
 
 }

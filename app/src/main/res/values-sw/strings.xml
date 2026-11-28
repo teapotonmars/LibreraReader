@@ -625,6 +625,7 @@
    <string name="go_to_the_folder">Nenda kwenye folda</string>
    <string name="you_should_enable_allow_battery">Unapaswa kuwezesha \"betri\"> \"ruhusu shughuli za mandharasi\" kusikiliza nyuma</string>
    <string name="use_calibre_metadata">Tumia metadata.opf ya caliber</string>
+   <string name="use_calibre_database">Tumia metadata.db ya caliber</string>
    <string name="icons_only">Icons tu</string>
    <string name="migration">Uhamiaji</string>
    <string name="please_backup1">Tunapendekeza urekebishe (usafirishe) juu kabla ya kuhamia</string>

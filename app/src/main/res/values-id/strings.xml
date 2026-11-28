@@ -625,6 +625,7 @@
    <string name="go_to_the_folder">Buka folder</string>
    <string name="you_should_enable_allow_battery">Anda harus mengaktifkan \"baterai\"> \"izinkan aktivitas latar belakang\" untuk mendengarkan di latar belakang</string>
    <string name="use_calibre_metadata">Gunakan kaliber metadata.opf</string>
+   <string name="use_calibre_database">Gunakan kaliber metadata.db</string>
    <string name="icons_only">Hanya ikon</string>
    <string name="migration">Migrasi</string>
    <string name="please_backup1">Kami sarankan Anda mencadangkan (ekspor) sebelum bermigrasi</string>

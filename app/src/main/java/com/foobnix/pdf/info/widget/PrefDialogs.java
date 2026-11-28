@@ -159,6 +159,12 @@ public class PrefDialogs {
         };
         showFolders[0].run();
 
+        android.widget.CheckBox calibreScan = view.findViewById(R.id.calibreIndex);
+        calibreScan.setChecked(AppState.get().isUseCalibreDatabaseForScan);
+        calibreScan.setOnCheckedChangeListener((button, checked) -> {
+            AppState.get().isUseCalibreDatabaseForScan = checked;
+            AppState.get().save(a);
+        });
         tintAddCards(view, accent);
 
         view.findViewById(R.id.addLibraryFolder).setOnClickListener(v -> {
