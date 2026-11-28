@@ -54,7 +54,8 @@ public class BookmarksAdapter2 extends AppRecycleAdapter<AppBookmark, BookmarksV
         }
 
 
-        holder.title.setText(ExtUtils.getFileName(item.getPath()));
+        com.foobnix.pdf.info.SafPathLabels.bind(holder.title,
+                m != null && m.getPathTxt() != null ? m.getPathTxt() : ExtUtils.getFileName(item.getPath()));
 
 
         // A mark is shown as it is on the page - highlighted, underlined or struck through, in
