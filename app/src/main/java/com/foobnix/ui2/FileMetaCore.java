@@ -616,13 +616,11 @@ public class FileMetaCore {
                 return;
             }
         }
-        File copy = CacheZipUtils.getSafScanCopy(c, fileMeta.getPath(), fileMeta.getTitle());
-        if (copy == null) {
-            return;
-        }
-        try {
-            String displayName = fileMeta.getTitle();
-            EbookMeta ebookMeta = getEbookMeta(copy.getPath(), CacheDir.ZipService, true);
+        String displayName = fileMeta.getPathTxt();
+        if (TxtUtils.isEmpty(displayName)) displayName = name;
+        try (com.foobnix.pdf.info.SafFileLink link = new com.foobnix.pdf.info.SafFileLink(
+                c, Uri.parse(fileMeta.getPath()), displayName)) {
+            EbookMeta ebookMeta = getEbookMeta(link.file.getPath(), CacheDir.ZipService, true);
             udpateFullMeta(fileMeta, ebookMeta);
             // A book that says nothing about itself keeps the name it is filed under, rather than
             // the name of the copy it was read from.
@@ -631,8 +629,6 @@ public class FileMetaCore {
             }
         } catch (Exception e) {
             LOG.e(e);
-        } finally {
-            CacheZipUtils.removeSafScanCopy(copy);
         }
     }
 
