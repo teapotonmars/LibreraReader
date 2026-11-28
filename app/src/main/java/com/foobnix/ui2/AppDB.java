@@ -493,6 +493,34 @@ public class AppDB {
     }
 
     /** A completed listing changes only scan-owned fields, not reading or favorite state. */
+    public void publishDiscoveredBooks(String root, List<FileMeta> books) {
+        FileMetaDao dao = fileMetaDao;
+        if (dao == null || books.isEmpty()) return;
+        Database db = dao.getDatabase();
+        db.beginTransaction();
+        try {
+            for (FileMeta book : books) {
+                if (book.getPath() == null) continue;
+                db.execSQL("INSERT OR IGNORE INTO FILE_META (PATH,TITLE,IS_SEARCH_BOOK) VALUES (?,?,?)",
+                        new Object[]{book.getPath(), book.getTitle(), book.getIsSearchBook() ? 1 : 0});
+                db.execSQL("UPDATE FILE_META SET IS_SEARCH_BOOK=?,STATE=COALESCE(STATE,?),"
+                                + "SIZE=COALESCE(?,SIZE),DATE=COALESCE(?,DATE),"
+                                + "PATH_TXT=COALESCE(?,PATH_TXT),EXT=COALESCE(?,EXT) WHERE PATH=?",
+                        new Object[]{book.getIsSearchBook() ? 1 : 0,
+                                ExtUtils.isExteralSD(book.getPath()) ? FileMetaCore.STATE_BASIC : null, book.getSize(),
+                                book.getDate(), book.getPathTxt(), book.getExt(), book.getPath()});
+                updateSidecarRevision(db, book);
+                db.execSQL("INSERT OR IGNORE INTO SCAN_MEMBERSHIP (ROOT,PATH) VALUES (?,?)",
+                        new Object[]{root, book.getPath()});
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+            dao.detachAll();
+        }
+    }
+
+    /** A completed listing changes only scan-owned fields, not reading or favorite state. */
     public void reconcileCompletedScan(List<FileMeta> found, Set<String> completeRoots) {
         reconcileCompletedScan(found, completeRoots, Collections.emptyMap());
     }
@@ -627,8 +655,13 @@ public class AppDB {
         for (int i = 0; i < columns.length; i++) {
             if (!extractionSucceeded && !basicMetadataColumns.contains(columns[i])) continue;
             if (!arguments.isEmpty()) sql.append(',');
-            sql.append(columns[i]).append("=CASE WHEN ").append(columns[i])
-                    .append(" IS ? THEN ? ELSE ").append(columns[i]).append(" END");
+            sql.append(columns[i]).append("=CASE WHEN ");
+            // getOrCreate can insert a path-only row after the scan snapshot. Discovery's
+            // INSERT OR IGNORE then leaves TITLE null instead of the expected filename.
+            if ("TITLE".equals(columns[i]) && TxtUtils.isNotEmpty(extracted.getTitle())) {
+                sql.append("TITLE IS NULL OR ");
+            }
+            sql.append(columns[i]).append(" IS ? THEN ? ELSE ").append(columns[i]).append(" END");
             arguments.add(oldValues[i]);
             arguments.add(newValues[i]);
         }
@@ -644,6 +677,27 @@ public class AppDB {
                 book.getSize(), book.getDate(), book.getDateTxt(), book.getSizeTxt(), book.getPathTxt(),
                 book.getLang(), book.getPages(), book.getKeyword(), book.getYear(), book.getPubDate(), book.getState(),
                 book.getPublisher(), book.getIsbn(), book.getParentPath()};
+    }
+
+    /** Update only reading progress, preserving concurrently extracted book metadata. */
+
+
+    /** Refresh a list row only if its progress has not changed since the list was read. */
+    public FileMeta refreshReadingProgress(String path, Float previous, float progress,
+                                           Long previousTime, long time, boolean updateTime) {
+        FileMetaDao dao = fileMetaDao;
+        if (dao == null) return null;
+        if (updateTime) {
+            dao.getDatabase().execSQL("UPDATE FILE_META SET IS_RECENT_PROGRESS=?,IS_RECENT_TIME=? "
+                            + "WHERE PATH=? AND IS_RECENT_PROGRESS IS ? AND IS_RECENT_TIME IS ?",
+                    new Object[]{progress, time, path, previous, previousTime});
+        } else {
+            dao.getDatabase().execSQL("UPDATE FILE_META SET IS_RECENT_PROGRESS=? "
+                            + "WHERE PATH=? AND IS_RECENT_PROGRESS IS ?",
+                    new Object[]{progress, path, previous});
+        }
+        dao.detachAll();
+        return dao.load(path);
     }
 
     public FileMeta getOrCreate(String path) {

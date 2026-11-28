@@ -25,6 +25,11 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import com.foobnix.model.SimpleMeta;
+import com.foobnix.pdf.info.SafOpfRegistry;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -78,6 +83,114 @@ public class RootIsolationTest {
             book.delete(); folder.delete();
         }
     }
+    @Test public void partialSafRootStillExtractsConfirmedMetadataAfterProviderRuntimeFailure() throws Exception {
+        Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        AppProfile.init(target);
+        String id = "partial-" + UUID.randomUUID();
+        Uri root = android.provider.DocumentsContract.buildTreeDocumentUri("partial.fixture", id);
+        String book = android.provider.DocumentsContract.buildDocumentUri("partial.fixture", id + "-book").toString();
+        String retained = android.provider.DocumentsContract.buildDocumentUri("partial.fixture", id + "-offline-book").toString();
+        Context context = target;
+        String previous = com.foobnix.pdf.info.model.BookCSS.get().searchPathsJson;
+        FileMeta offline = new FileMeta(retained); offline.setIsSearchBook(true);
+        AppDB.get().save(offline);
+        AppDB.get().reconcileCompletedScan(Collections.singletonList(offline), Collections.singleton(root.toString()),
+                Collections.singletonMap(root.toString(), Collections.singleton(retained)));
+        boolean added = !ExtUtils.seachExts.contains(".epub");
+        if (added) ExtUtils.seachExts.add(".epub");
+        try {
+            com.foobnix.pdf.info.model.BookCSS.get().searchPathsJson = com.foobnix.android.utils.JsonDB.set(Collections.singletonList(root.toString()));
+            SearchAllBooksWorker worker = new SearchAllBooksWorker(context, parameters()) {
+                @Override protected void scanSafRoot(String rootPath, List<FileMeta> output,
+                        java.util.Map<String, com.foobnix.pdf.info.SafOpfRegistry.Entry> sidecars,
+                        List<com.foobnix.model.SimpleMeta> excluded, List<FileMeta> synced,
+                        java.util.Set<String> forced, java.util.Map<String, String> manifests) {
+                    FileMeta discovered = new FileMeta(book);
+                    discovered.setTitle("Book.epub"); discovered.setSize(100L); discovered.setDate(1000L);
+                    output.add(discovered);
+                    throw new IllegalStateException("Provider failed after a confirmed discovery");
+                }
+                @Override protected EbookMeta readSafMetadataForScan(FileMeta found) {
+                    return new EbookMeta("Confirmed title", "Fixture author");
+                }
+            };
+            assertTrue(worker.doWorkInner());
+            assertEquals("Confirmed title", AppDB.get().load(book).getTitle());
+            assertTrue(AppDB.get().load(retained).getIsSearchBook());
+        } finally {
+            com.foobnix.pdf.info.model.BookCSS.get().searchPathsJson = previous;
+            AppDB.get().reconcileDeselectedRoots(SearchAllBooksWorker.selectedRoots(), Collections.singleton(root.toString()));
+            AppDB.get().deleteBy(book); AppDB.get().deleteBy(retained);
+            if (added) ExtUtils.seachExts.remove(".epub");
+        }
+    }
+
+    @Test public void newBookHasMetadataWhileDiscoveryIsStillOpenAndIsReadOnlyOnce() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        AppProfile.init(context);
+        String root = "content://scan.fixture/tree/" + UUID.randomUUID();
+        String previous = com.foobnix.pdf.info.model.BookCSS.get().searchPathsJson;
+        File file = File.createTempFile("early-metadata-", ".epub", context.getCacheDir());
+        Uri book = FileProvider.getUriForFile(context, context.getPackageName() + ".provider", file);
+        AtomicInteger reads = new AtomicInteger();
+        CountDownLatch nextFolderStarted = new CountDownLatch(1);
+        CountDownLatch published = new CountDownLatch(1);
+        boolean namesOnly = AppState.get().isShowOnlyOriginalFileNames;
+        try {
+            try (var source = InstrumentationRegistry.getInstrumentation().getContext()
+                    .getAssets().open("reader-fixtures/book.epub")) {
+                Files.copy(source, file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            AppState.get().isShowOnlyOriginalFileNames = false;
+            com.foobnix.pdf.info.model.BookCSS.get().searchPathsJson =
+                    com.foobnix.android.utils.JsonDB.set(Collections.singletonList(root));
+            SearchAllBooksWorker worker = new SearchAllBooksWorker(context, parameters()) {
+                @Override protected void scanSafRoot(String rootPath, List<FileMeta> output,
+                        Map<String, SafOpfRegistry.Entry> sidecars, List<SimpleMeta> excluded,
+                        List<FileMeta> synced, Set<String> forced, Map<String, String> revisions)
+                        throws IOException, InterruptedException {
+                    FileMeta found = new FileMeta(book.toString());
+                    found.setTitle(file.getName());
+                    found.setPathTxt(file.getName());
+                    found.setSize(file.length());
+                    found.setDate(file.lastModified());
+                    List<FileMeta> batch = Collections.singletonList(found);
+                    output.add(found);
+                    revisions.put(found.getPath(), "fixture-revision");
+                    publishBatch(rootPath, batch, sidecars, excluded, synced, revisions);
+                    nextFolderStarted.countDown();
+                    assertTrue("A later folder is still being listed", published.await(10, TimeUnit.SECONDS));
+                    FileMeta visible = AppDB.get().load(found.getPath());
+                    assertEquals("Disposable fixture", visible.getTitle());
+                    assertEquals("Test Author", visible.getAuthor());
+                    assertEquals(Integer.valueOf(FileMetaCore.STATE_FULL), visible.getState());
+                    // The changed-folder callback and the complete Calibre listing can report the same book.
+                    publishBatch(rootPath, batch, sidecars, excluded, synced, revisions);
+                    forced.add(found.getPath());
+                }
+
+                @Override protected EbookMeta readSafMetadataForScan(FileMeta found) throws Exception {
+                    reads.incrementAndGet();
+                    assertTrue("Metadata must not block discovery", nextFolderStarted.await(10, TimeUnit.SECONDS));
+                    return super.readSafMetadataForScan(found);
+                }
+
+                @Override protected void sendScanBatch() {
+                    FileMeta visible = AppDB.get().load(book.toString());
+                    if (visible != null && "Test Author".equals(visible.getAuthor())) published.countDown();
+                }
+            };
+            assertTrue(worker.doWorkInner());
+            assertEquals(1, reads.get());
+        } finally {
+            AppState.get().isShowOnlyOriginalFileNames = namesOnly;
+            com.foobnix.pdf.info.model.BookCSS.get().searchPathsJson = previous;
+            AppDB.get().reconcileDeselectedRoots(SearchAllBooksWorker.selectedRoots(), Collections.singleton(root));
+            AppDB.get().deleteBy(book.toString());
+            file.delete();
+        }
+    }
+
     static WorkerParameters parameters() {
         return new WorkerParameters(UUID.randomUUID(), Data.EMPTY, Collections.emptyList(),
                 new WorkerParameters.RuntimeExtras(), 0, 0, Runnable::run,

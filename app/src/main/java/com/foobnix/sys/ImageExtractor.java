@@ -401,38 +401,34 @@ public class ImageExtractor {
                 }
             }
 
-            Bitmap cover = null;
-            if (EpubExtractor.isEpubDocument(displayName)) {
-                cover = BaseExtractor.arrayToBitmap(EpubExtractor.get().readDocumentCover(c, uri), pageUrl.getWidth());
-            } else {
-                link = new SafFileLink(c, uri, displayName);
-                String linkPath = link.file.getPath();
-                // Cover loading owns pixels, not library metadata. Avoid a second metadata pass
-                // and prevent filename guesses from overwriting authoritative OPF metadata.
-                EbookMeta ebookMeta = FileMetaCore.get().getEbookMeta(linkPath, CacheDir.ZipApp, false);
-                String unZipPath = ebookMeta.getUnzipPath();
+            link = new SafFileLink(c, uri, displayName);
+            String linkPath = link.file.getPath();
+            // Cover loading owns pixels, not library metadata. Avoid a second metadata pass
+            // and prevent filename guesses from overwriting authoritative OPF metadata.
+            EbookMeta ebookMeta = FileMetaCore.get().getEbookMeta(linkPath, CacheDir.ZipApp, false);
+            String unZipPath = ebookMeta.getUnzipPath();
+            FileMeta fileMeta = AppDB.get().getOrCreate(pageUrl.getPath());
 
-                if (ebookMeta.coverImage != null) {
-                    cover = BaseExtractor.arrayToBitmap(ebookMeta.coverImage, pageUrl.getWidth());
-                } else if (BookType.EPUB.is(unZipPath)) {
-                    cover = BaseExtractor.arrayToBitmap(EpubExtractor.get().getBookCover(unZipPath), pageUrl.getWidth());
-                } else if (BookType.FB2.is(unZipPath)) {
-                    cover = BaseExtractor.arrayToBitmap(Fb2Extractor.get().getBookCover(unZipPath), pageUrl.getWidth());
-                } else if (BookType.MOBI.is(unZipPath)) {
-                    cover = BaseExtractor.arrayToBitmap(MobiExtract.getBookCover(unZipPath), pageUrl.getWidth());
-                } else if (BookType.CBZ.is(unZipPath) || BookType.CBR.is(unZipPath)) {
-                    cover = BaseExtractor.arrayToBitmap(CbzCbrExtractor.getBookCover(unZipPath), pageUrl.getWidth());
-                } else if (BookType.PDF.is(unZipPath) || BookType.DJVU.is(unZipPath)) {
-                    PageUrl symPageUrl = PageUrl.build(linkPath, pageUrl.getPage(), pageUrl.getWidth(), pageUrl.getHeight());
-                    cover = proccessOtherPage(symPageUrl);
-                }
+            Bitmap cover = null;
+            if (ebookMeta.coverImage != null) {
+                cover = BaseExtractor.arrayToBitmap(ebookMeta.coverImage, pageUrl.getWidth());
+            } else if (BookType.EPUB.is(unZipPath)) {
+                cover = BaseExtractor.arrayToBitmap(EpubExtractor.get().getBookCover(unZipPath), pageUrl.getWidth());
+            } else if (BookType.FB2.is(unZipPath)) {
+                cover = BaseExtractor.arrayToBitmap(Fb2Extractor.get().getBookCover(unZipPath), pageUrl.getWidth());
+            } else if (BookType.MOBI.is(unZipPath)) {
+                cover = BaseExtractor.arrayToBitmap(MobiExtract.getBookCover(unZipPath), pageUrl.getWidth());
+            } else if (BookType.CBZ.is(unZipPath) || BookType.CBR.is(unZipPath)) {
+                cover = BaseExtractor.arrayToBitmap(CbzCbrExtractor.getBookCover(unZipPath), pageUrl.getWidth());
+            } else if (BookType.PDF.is(unZipPath) || BookType.DJVU.is(unZipPath)) {
+                PageUrl symPageUrl = PageUrl.build(linkPath, pageUrl.getPage(), pageUrl.getWidth(), pageUrl.getHeight());
+                cover = proccessOtherPage(symPageUrl);
             }
 
             if (cover == null) {
                 if (sidecarReadFailed[0]) {
                     throw new TransientSafCoverException(pageUrl.getPath(), null);
                 }
-                FileMeta fileMeta = AppDB.get().getOrCreate(pageUrl.getPath());
                 String title = com.foobnix.android.utils.TxtUtils.isNotEmpty(fileMeta.getTitle()) ? fileMeta.getTitle() : displayName;
                 cover = BaseExtractor.getBookCoverWithTitle(fileMeta.getAuthor(), title, true);
                 pageUrl.tempWithWatermakr = true;

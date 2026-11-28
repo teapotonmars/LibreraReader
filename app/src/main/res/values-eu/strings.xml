@@ -644,6 +644,7 @@
    <string name="go_to_the_folder">Joan karpetara</string>
    <string name="you_should_enable_allow_battery">\"Bateria\" > \"Baimendu atzeko planoko jarduera\" gaitu beharko zenuke atzeko planoan entzuteko.</string>
    <string name="use_calibre_metadata">Erabili calibre metadata.opf</string>
+   <string name="use_calibre_database">Erabili calibre metadata.db</string>
    <string name="icons_only">Ikonoak soilik</string>
    <string name="migration">Migrazioa</string>
    <string name="please_backup1">Migratu aurretik babeskopia (esportatzea) egitea gomendatzen dugu</string>

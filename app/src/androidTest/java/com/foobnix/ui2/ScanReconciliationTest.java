@@ -60,6 +60,40 @@ public class ScanReconciliationTest {
         }
     }
 
+    @Test public void scanFillsTitleWhenReaderCreatesRowAfterSnapshot() {
+        AppDB db = AppDB.get();
+        String path = "content://race-fixture/document/" + UUID.randomUUID();
+        String root = "content://race-fixture/tree/books";
+        try {
+            // Discovery and the new-book metadata task both expect the filename as the first title.
+            FileMeta found = new FileMeta(path);
+            found.setTitle("Discovered.epub");
+            found.setIsSearchBook(true);
+            assertNull(db.load(path));
+            db.getOrCreate(path);
+            db.updateReadingProgress(path, 0.4f);
+            db.publishDiscoveredBooks(root, Collections.singletonList(found));
+            db.reconcileCompletedScan(Collections.singletonList(found), Collections.singleton(root),
+                    Collections.singletonMap(root, Collections.singleton(path)));
+
+            FileMeta baseline = new FileMeta(path);
+            baseline.setTitle(found.getTitle());
+            baseline.setState(FileMetaCore.STATE_BASIC);
+            FileMeta extracted = new FileMeta(path);
+            extracted.setTitle("Embedded title");
+            extracted.setAuthor("Embedded author");
+            extracted.setState(FileMetaCore.STATE_FULL);
+            db.updateScannedMetadata(extracted, baseline);
+            FileMeta result = db.load(path);
+            assertEquals("Embedded title", result.getTitle());
+            assertEquals("Embedded author", result.getAuthor());
+            assertEquals(FileMetaCore.STATE_FULL, result.getState().intValue());
+            assertEquals(0.4f, result.getIsRecentProgress(), 0.0001f);
+        } finally {
+            db.deleteBy(path);
+        }
+    }
+
     @Test public void opaqueSafDocumentIdsUseCompletedRootMembershipForRemovals() {
         String root = "content://scan-fixture/tree/" + UUID.randomUUID();
         String path = "content://scan-fixture/document/opaque-" + UUID.randomUUID();
@@ -173,6 +207,42 @@ public class ScanReconciliationTest {
             AppDB.get().reconcileDeselectedRoots(Collections.emptySet(),
                     Collections.emptySet());
             assertEquals(Boolean.FALSE, AppDB.get().load(path).getIsSearchBook());
+        } finally {
+            AppDB.get().deleteBy(path);
+        }
+    }
+
+    @Test public void durablePartialDiscoveryPreservesUserEditsAndNeedsCompleteRemovalProof() {
+        String root = "content://scan-fixture/tree/" + UUID.randomUUID();
+        String path = "content://scan-fixture/document/" + UUID.randomUUID();
+        try {
+            FileMeta found = new FileMeta(path);
+            found.setTitle("Book");
+            found.setIsSearchBook(true);
+            AppDB.get().publishDiscoveredBooks(root, Collections.singletonList(found));
+            FileMeta reader = AppDB.get().load(path);
+            reader.setIsStar(true);
+            reader.setIsRecent(true);
+            AppDB.get().save(reader);
+            AppDB.get().updateReadingProgress(path, 0.6f);
+
+            // A failed scan does not call completed reconciliation. Repeated discovery
+            // must leave progress, favorites, and Recents with their current owners.
+            AppDB.get().publishDiscoveredBooks(root, Collections.singletonList(found));
+            FileMeta durable = AppDB.get().load(path);
+            assertEquals(Boolean.TRUE, durable.getIsSearchBook());
+            assertEquals(Boolean.TRUE, durable.getIsStar());
+            assertEquals(Boolean.TRUE, durable.getIsRecent());
+            assertEquals(0.6f, durable.getIsRecentProgress(), 0.0001f);
+
+            Map<String, Set<String>> absent = new HashMap<>();
+            absent.put(root, Collections.emptySet());
+            AppDB.get().reconcileCompletedScan(Collections.emptyList(),
+                    Collections.singleton(root), absent);
+            FileMeta removed = AppDB.get().load(path);
+            assertEquals(Boolean.FALSE, removed.getIsSearchBook());
+            assertEquals(Boolean.TRUE, removed.getIsStar());
+            assertEquals(0.6f, removed.getIsRecentProgress(), 0.0001f);
         } finally {
             AppDB.get().deleteBy(path);
         }

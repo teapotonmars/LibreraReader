@@ -92,13 +92,6 @@ public final class NativeArchive {
         }
     }
 
-    static boolean isAvailable() { return LOADED; }
-
-    /** The native reader owns a duplicate of the supplied descriptor. */
-    static NativeArchive open(ParcelFileDescriptor descriptor) {
-        return listed(nativeOpenFd(descriptor.getFd()), null);
-    }
-
     private static NativeArchive listed(final long handle, final String path) {
         if (handle == 0) {
             LOG.d("NativeArchive cannot open", path);

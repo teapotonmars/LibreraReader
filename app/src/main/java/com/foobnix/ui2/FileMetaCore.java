@@ -374,8 +374,8 @@ public class FileMetaCore {
         }
     }
 
-    /** A failed read can still return guesses derived from the filename. */
-    public EbookMeta readMetadataOrThrow(String path, CacheDir folder) throws IOException {
+    /** Scan publication must not treat a parser's filename fallback as extracted metadata. */
+    public EbookMeta getEbookMetaForScan(String path, CacheDir folder) throws IOException {
         EbookMeta result = getEbookMeta(path, folder, true);
         if (result == null || result.isExtractionFailed())
             throw new IOException("Book metadata extraction failed: " + path);
@@ -401,20 +401,9 @@ public class FileMetaCore {
             throws Exception {
         EbookMeta comic = readProviderComic(context, uri, displayName);
         if (comic != null) return comic;
-        if (EpubExtractor.isEpubDocument(displayName)) {
-            boolean filenameOnly = AppState.get().isShowOnlyOriginalFileNames;
-            EbookMeta meta = EpubExtractor.get().readDocumentMetadata(context, uri, displayName, filenameOnly);
-            if (meta.isExtractionFailed()) throw new IOException("Cannot read EPUB metadata: " + uri);
-            if (!filenameOnly) {
-                String filename = ExtUtils.getFileName(displayName);
-                complete(meta, displayName, displayName, filename, filename);
-            }
-            meta.setUnzipPath(displayName);
-            return meta;
-        }
         try (com.foobnix.pdf.info.SafFileLink link = new com.foobnix.pdf.info.SafFileLink(context, uri, displayName)) {
             if (link.file.length() == 0) throw new IOException("Empty book: " + uri);
-            return readMetadataOrThrow(link.file.getPath(), folder);
+            return getEbookMetaForScan(link.file.getPath(), folder);
         }
     }
 
@@ -635,7 +624,10 @@ public class FileMetaCore {
     }
 
     /**
-     * Reads embedded metadata from a document on added storage.
+     * Reads a book's author, series and the rest out of a document on added storage. The readers
+     * want a file, so the book is copied out, read and the copy thrown away at once - a library on
+     * added storage then costs one book of disk at a time instead of all of them. A comic is the
+     * exception: it is read in place.
      */
     public void udpateFullMetaSaf(Context c, FileMeta fileMeta) {
         if (c == null || fileMeta == null) {

@@ -644,6 +644,7 @@
    <string name="go_to_the_folder">Prejsť do priečinka</string>
    <string name="you_should_enable_allow_battery">Na počúvanie na pozadí by ste mali povoliť \"Batéria\" > \"povoliť aktivitu na pozadí\"</string>
    <string name="use_calibre_metadata">Použiť súbor metadata.opf programu Calibre</string>
+   <string name="use_calibre_database">Použiť súbor metadata.db programu Calibre</string>
    <string name="icons_only">Iba ikony</string>
    <string name="migration">Migrovať</string>
    <string name="please_backup1">Pred migráciou vám odporúčame zálohovať (exportovať)</string>
