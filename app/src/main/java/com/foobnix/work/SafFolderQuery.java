@@ -52,6 +52,9 @@ public final class SafFolderQuery {
         Uri documentUri = DocumentsContract.buildDocumentUri(childrenUri.getAuthority(),
                 DocumentsContract.getDocumentId(childrenUri));
         Cursor cursor = null;
+        boolean nextcloud = "org.nextcloud.documents".equals(childrenUri.getAuthority());
+        long probeInterval = 500;
+        Cursor refreshOwner = null;
         boolean returned = false;
         try {
             // Register before querying so a fast refresh cannot race observer registration.
@@ -80,16 +83,21 @@ public final class SafFolderQuery {
                     return cursor;
                 }
                 boolean notified = false;
-                while (!notified && SystemClock.elapsedRealtime() < deadline) {
+                // Some Nextcloud refreshes complete without delivering a notification.
+                long wakeAt = nextcloud ? Math.min(deadline, SystemClock.elapsedRealtime() + probeInterval) : deadline;
+                while (!notified && SystemClock.elapsedRealtime() < wakeAt) {
                     if (stopped.getAsBoolean()) throw new IOException("SAF scan cancelled");
                     notified = changed.tryAcquire(Math.min(250,
-                            Math.max(1, deadline - SystemClock.elapsedRealtime())), TimeUnit.MILLISECONDS);
+                            Math.max(1, wakeAt - SystemClock.elapsedRealtime())), TimeUnit.MILLISECONDS);
                 }
+                if (!notified) probeInterval = Math.min(4_000, 2 * probeInterval);
                 changed.drainPermits();
                 cursor.unregisterContentObserver(observer);
                 // Closing the current cursor can cancel the provider's refresh.
                 Cursor refreshed = source.query(childrenUri, projection);
-                cursor.close();
+                // Keep the cursor that started the Nextcloud refresh until a probe confirms completion.
+                if (nextcloud && refreshOwner == null) refreshOwner = cursor;
+                else cursor.close();
                 cursor = refreshed;
                 if (SystemClock.elapsedRealtime() >= deadline && (cursor == null
                         || (cursor.getExtras() != null
@@ -99,6 +107,7 @@ public final class SafFolderQuery {
             }
         } finally {
             source.unobserve(observer);
+            if (refreshOwner != null) refreshOwner.close();
             if (cursor != null) {
                 if (returned) cursor.unregisterContentObserver(observer);
                 else cursor.close();
