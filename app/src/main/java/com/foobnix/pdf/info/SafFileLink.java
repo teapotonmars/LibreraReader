@@ -5,6 +5,7 @@ import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.system.Os;
 import android.system.OsConstants;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.File;
@@ -18,25 +19,7 @@ public final class SafFileLink implements AutoCloseable {
     private final AutoCloseable lease;
 
     public SafFileLink(Context context, Uri uri, String displayName) throws Exception {
-        this(context, open(context, uri), displayName);
-    }
-
-    private static ParcelFileDescriptor open(Context context, Uri uri) throws Exception {
-        ParcelFileDescriptor opened = null;
-        Exception lastFailure = null;
-        for (Uri access : SafDocumentIdentity.accessCandidates(context, uri)) {
-            try {
-                opened = context.getContentResolver().openFileDescriptor(access, "r");
-                if (opened != null) {
-                    break;
-                }
-            } catch (Exception failure) {
-                lastFailure = failure;
-            }
-        }
-        if (opened == null && lastFailure != null) throw lastFailure;
-        if (opened == null) throw new IOException("Cannot open SAF book: " + uri);
-        return opened;
+        this(context, SafDocumentIdentity.openDescriptor(context, uri), displayName);
     }
 
     SafFileLink(Context context, ParcelFileDescriptor opened, String displayName) throws Exception {
@@ -50,10 +33,13 @@ public final class SafFileLink implements AutoCloseable {
             temporaryDirectory = owned.file;
             temporaryLease = owned;
             temporaryLink = new File(temporaryDirectory, new File(displayName).getName());
-            if (seekableRegularFile(descriptor)) {
-                Os.symlink("/proc/self/fd/" + descriptor.getFd(), temporaryLink.getAbsolutePath());
+            String descriptorPath = "/proc/self/fd/" + descriptor.getFd();
+            boolean seekable = seekableRegularFile(descriptor);
+            if (seekable && canReopen(descriptorPath)) {
+                Os.symlink(descriptorPath, temporaryLink.getAbsolutePath());
             } else {
-                // A pipe cannot be reopened/probed safely. Stage once before codec extraction.
+                // Read through the provider's grant when a codec cannot open its own handle.
+                if (seekable) Os.lseek(descriptor.getFileDescriptor(), 0, OsConstants.SEEK_SET);
                 try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(
                         ParcelFileDescriptor.dup(descriptor.getFileDescriptor()));
                      FileOutputStream output = new FileOutputStream(temporaryLink)) {
@@ -85,6 +71,14 @@ public final class SafFileLink implements AutoCloseable {
             Os.lseek(descriptor.getFileDescriptor(), 0, OsConstants.SEEK_CUR);
             return true;
         } catch (Exception notSeekable) { return false; }
+    }
+
+    private static boolean canReopen(String path) {
+        try (FileInputStream ignored = new FileInputStream(path)) {
+            return true;
+        } catch (IOException inaccessible) {
+            return false;
+        }
     }
 
     @Override public void close() throws IOException {
