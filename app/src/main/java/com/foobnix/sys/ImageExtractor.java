@@ -1,9 +1,13 @@
 package com.foobnix.sys;
 
+import com.foobnix.pdf.info.SafFileLink;
+import com.foobnix.pdf.info.SafDocumentIdentity;
 import static com.foobnix.pdf.info.io.SearchCore.SUPPORTED_EXT_FILES_ONLY;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.provider.DocumentsContract;
 import android.graphics.Bitmap;
 import android.graphics.Bitmap.CompressFormat;
 import android.graphics.BitmapFactory;
@@ -48,6 +52,7 @@ import com.foobnix.pdf.info.ExtUtils;
 import com.foobnix.pdf.info.IMG;
 import com.foobnix.pdf.info.PageUrl;
 import com.foobnix.pdf.info.R;
+import com.foobnix.pdf.info.SafOpfRegistry;
 import com.foobnix.pdf.info.TintUtil;
 import com.foobnix.pdf.info.model.BookCSS;
 import com.foobnix.librerax.BookOpenGuard;
@@ -78,7 +83,9 @@ import java.util.concurrent.ExecutorService;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -89,9 +96,16 @@ import org.ebookdroid.core.codec.PageLink;
 import org.greenrobot.eventbus.EventBus;
 import com.foobnix.pdf.search.activity.msg.InvalidateMessage;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicLong;
 
 
 public class ImageExtractor {
+    /** A provider read failed; Glide must be allowed to retry this cover. */
+    public static final class TransientSafCoverException extends RuntimeException {
+        public TransientSafCoverException(String path, Throwable cause) {
+            super("Cannot read SAF cover: " + path, cause);
+        }
+    }
 
     public static final int COVER_PAGE_WITH_EFFECT = -3;
     public static final int COVER_PAGE_NO_EFFECT = -2;
@@ -313,11 +327,137 @@ public class ImageExtractor {
         return BaseExtractor.getBookCoverWithTitle(msg, name, true);
     }
 
+    private Bitmap coverFromSafSidecar(SafOpfRegistry.Entry entry, int width,
+                                      boolean[] transientFailure) {
+        Uri directCover = entry.siblingByLowerName.get("cover.jpg");
+        if (directCover != null) {
+            try (InputStream input = SafDocumentIdentity.openInputStream(c, directCover)) {
+                if (input != null) {
+                    Bitmap cover = BaseExtractor.arrayToBitmap(BaseExtractor.getEntryAsByte(input), width);
+                    if (cover != null) return cover;
+                }
+            } catch (Exception failure) {
+                LOG.e(failure);
+                transientFailure[0] = true;
+            }
+        }
+        try (InputStream input = trackSidecarRead(
+                SafDocumentIdentity.openInputStream(c, entry.opfUri), transientFailure)) {
+            if (input == null) return null;
+            EbookMeta meta = CalirbeExtractor.getBookMetaInformationFromStream(input,
+                    SafOpfRegistry.coverResolver(c, entry.siblingByLowerName,
+                            failure -> transientFailure[0] = true));
+            return meta == null ? null : BaseExtractor.arrayToBitmap(meta.coverImage, width);
+        } catch (Exception failure) {
+            LOG.e(failure);
+            transientFailure[0] = true;
+            return null;
+        }
+    }
+
+    private static InputStream trackSidecarRead(InputStream input, boolean[] transientFailure) {
+        return new java.io.FilterInputStream(input) {
+            @Override public int read() throws java.io.IOException {
+                try { return super.read(); }
+                catch (java.io.IOException failure) {
+                    transientFailure[0] = true;
+                    throw failure;
+                }
+            }
+
+            @Override public int read(byte[] bytes, int offset, int length) throws java.io.IOException {
+                try { return super.read(bytes, offset, length); }
+                catch (java.io.IOException failure) {
+                    transientFailure[0] = true;
+                    throw failure;
+                }
+            }
+        };
+    }
+
+    private Bitmap proccessSAFCoverPage(PageUrl pageUrl) {
+        Uri uri = Uri.parse(pageUrl.getPath());
+        String displayName = ExtUtils.getFileName(pageUrl.getPath());
+        File workDir = null;
+        SafFileLink link = null;
+        boolean[] sidecarReadFailed = new boolean[1];
+        try {
+            if (AppState.get().isUseCalibreOpf) {
+                SafOpfRegistry.restore(c);
+                SafOpfRegistry.Entry sidecar = SafOpfRegistry.get(pageUrl.getPath());
+                if (sidecar != null) {
+                    Bitmap cover = coverFromSafSidecar(sidecar, pageUrl.getWidth(), sidecarReadFailed);
+                    if (cover != null) return cover;
+                }
+            }
+            for (Uri access : SafDocumentIdentity.accessCandidates(c, uri)) {
+                try (Cursor cursor = c.getContentResolver().query(access,
+                        new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        displayName = cursor.getString(0);
+                        break;
+                    }
+                } catch (Exception unavailableGrant) {
+                    // The staged-file link below tries the remaining grants independently.
+                }
+            }
+
+            link = new SafFileLink(c, uri, displayName);
+            String linkPath = link.file.getPath();
+            // Cover loading owns pixels, not library metadata. Avoid a second metadata pass
+            // and prevent filename guesses from overwriting authoritative OPF metadata.
+            workDir = ExtUtils.isZip(linkPath) ? CacheZipUtils.newWorkDir() : null;
+            EbookMeta ebookMeta = workDir == null
+                    ? FileMetaCore.get().getEbookMeta(linkPath, CacheDir.ZipApp, false)
+                    : FileMetaCore.get().getEbookMetaIn(linkPath, workDir, false);
+            String unZipPath = ebookMeta.getUnzipPath();
+            FileMeta fileMeta = AppDB.get().getOrCreate(pageUrl.getPath());
+
+            Bitmap cover = null;
+            if (ebookMeta.coverImage != null) {
+                cover = BaseExtractor.arrayToBitmap(ebookMeta.coverImage, pageUrl.getWidth());
+            } else if (BookType.EPUB.is(unZipPath)) {
+                cover = BaseExtractor.arrayToBitmap(EpubExtractor.get().getBookCover(unZipPath), pageUrl.getWidth());
+            } else if (BookType.FB2.is(unZipPath)) {
+                cover = BaseExtractor.arrayToBitmap(Fb2Extractor.get().getBookCover(unZipPath), pageUrl.getWidth());
+            } else if (BookType.MOBI.is(unZipPath)) {
+                cover = BaseExtractor.arrayToBitmap(MobiExtract.getBookCover(unZipPath), pageUrl.getWidth());
+            } else if (BookType.CBZ.is(unZipPath) || BookType.CBR.is(unZipPath)) {
+                cover = BaseExtractor.arrayToBitmap(CbzCbrExtractor.getBookCover(unZipPath), pageUrl.getWidth());
+            } else if (BookType.PDF.is(unZipPath) || BookType.DJVU.is(unZipPath)) {
+                PageUrl symPageUrl = PageUrl.build(unZipPath, pageUrl.getPage(), pageUrl.getWidth(), pageUrl.getHeight());
+                cover = proccessOtherPage(symPageUrl);
+            }
+
+            if (cover == null) {
+                if (sidecarReadFailed[0]) {
+                    throw new TransientSafCoverException(pageUrl.getPath(), null);
+                }
+                String title = com.foobnix.android.utils.TxtUtils.isNotEmpty(fileMeta.getTitle()) ? fileMeta.getTitle() : displayName;
+                cover = BaseExtractor.getBookCoverWithTitle(fileMeta.getAuthor(), title, true);
+                pageUrl.tempWithWatermakr = true;
+            }
+            return cover;
+        } catch (Exception e) {
+            LOG.e(e);
+            throw new TransientSafCoverException(pageUrl.getPath(), e);
+        } finally {
+            CacheZipUtils.removeWorkDir(workDir);
+            if (link != null) {
+                try { link.close(); } catch (Exception e) { LOG.e(e); }
+            }
+        }
+    }
+
     public Bitmap proccessCoverPage(PageUrl pageUrl) {
         String path = pageUrl.getPath();
 
         if (pageUrl.getHeight() == 0) {
             pageUrl.setHeight((int) (pageUrl.getWidth() * 1.5));
+        }
+
+        if (ExtUtils.isExteralSD(path)) {
+            return proccessSAFCoverPage(pageUrl);
         }
 
         if (AppState.get().isFolderPreview) {
@@ -345,15 +485,9 @@ public class ImageExtractor {
                 BrowseFragment2.sortItems(list);
                 path = list.get(0).getPath();
 
-                FileMeta fileMeta = AppDB.get().getOrCreate(root.getPath());
-                fileMeta.setFilesCount(list.size());
-
-                if(AppState.get().isHideReadBook) {
-                    fileMeta.setReadCount(ExtUtils.countReadBooks(listFiles));
-                }
-
-                AppDB.get().save(fileMeta);
-
+                AppDB.get().getOrCreate(root.getPath());
+                AppDB.get().updateFolderCounts(root.getPath(), list.size(),
+                        AppState.get().isHideReadBook ? ExtUtils.countReadBooks(listFiles) : null);
 
                 //LOG.d("Directory-Count", root.getName(), list.size(), ExtUtils.countReadBooks(listFiles));
 
@@ -398,11 +532,14 @@ public class ImageExtractor {
 
         if (fileMeta.getState() != FileMetaCore.STATE_FULL) {
 
-            FileMetaCore.get().upadteBasicMeta(fileMeta, new File(unZipPath));
-            FileMetaCore.get().udpateFullMeta(fileMeta, ebookMeta);
-
-            if (!isSafCopy) {
-                AppDB.get().save(fileMeta);
+            java.util.function.Consumer<FileMeta> readMetadata = book -> {
+                FileMetaCore.get().upadteBasicMeta(book, new File(unZipPath));
+                FileMetaCore.get().udpateFullMeta(book, ebookMeta);
+            };
+            if (isSafCopy) readMetadata.accept(fileMeta);
+            else {
+                FileMeta updated = AppDB.get().updatePreviewMetadata(path, readMetadata, !ebookMeta.isExtractionFailed());
+                if (updated != null) fileMeta = updated;
             }
         }
 
@@ -913,7 +1050,7 @@ public class ImageExtractor {
 
         final PageUrl pageUrl = PageUrl.fromString(imageUri);
         String path = pageUrl.getPath();
-        File coverCopy = null;
+        com.foobnix.pdf.info.BookCacheLeases.LeasedFile pageSource = null;
 
         try {
 
@@ -924,14 +1061,16 @@ public class ImageExtractor {
                 String saf = ExtUtils.getSafUriForPath(c, path);
                 if (saf != null) {
                     path = saf;
+                    pageUrl.setPath(saf);
                 }
             }
 
             if (ExtUtils.isExteralSD(path)) {
                 if (ExtUtils.isImagePath(path)) {
-                    return c.getContentResolver().openInputStream(Uri.parse(path));
+                    return SafDocumentIdentity.openInputStream(c, Uri.parse(path));
                 }
-                String display = ExtUtils.getFileName(Uri.decode(path));
+                String display = com.foobnix.pdf.info.ReadingKey.of(path);
+                if (!AppState.get().isSafBookCovers) return messageFile("", display);
 
                 // A comic's cover is read out of the archive in place, through the provider's
                 // descriptor: the book is not copied for it
@@ -954,17 +1093,12 @@ public class ImageExtractor {
                     }
                 }
 
-                // A book the readers can open only as a file: with covers for added storage
-                // asked for, the cover is read from a copy, thrown away again below unless it is
-                // the book being read.
-                File copy = AppState.get().isSafBookCovers ?
-                        CacheZipUtils.getSafCoverCopy(c, path, display) : null;
-                if (copy == null) {
-                    return messageFile("", display);
+                int safPage = pageUrl.getPage();
+                if (safPage != COVER_PAGE && safPage != COVER_PAGE_WITH_EFFECT && safPage != COVER_PAGE_NO_EFFECT) {
+                    pageSource = ExtUtils.openProviderPageSource(c, Uri.parse(path), display);
+                    path = pageSource.file.getPath();
+                    pageUrl.setPath(path);
                 }
-                coverCopy = copy;
-                path = copy.getPath();
-                pageUrl.setPath(path);
             }
 
             if (path.startsWith(Clouds.PREFIX_CLOUD)) {
@@ -984,8 +1118,9 @@ public class ImageExtractor {
                     path = f.getPath();
                 }
 
-                FileMetaCore.get().upadteBasicMeta(fileMeta, new File(path));
-                AppDB.get().update(fileMeta);
+                final File image = new File(path);
+                AppDB.get().updatePreviewMetadata(fileMeta.getPath(),
+                        book -> FileMetaCore.get().upadteBasicMeta(book, image), false);
 
                 return BaseExtractor.decodeImage(path, IMG.getImageSize());
             }
@@ -1059,6 +1194,8 @@ public class ImageExtractor {
                 return bitmapToStreamRAW(proccessOtherPage(pageUrl));
             }
 
+        } catch (TransientSafCoverException e) {
+            throw e;
         } catch (MuPdfPasswordException e) {
             return messageFile("#password", ExtUtils.getFileName(path));
         } catch (final Exception e) {
@@ -1068,7 +1205,9 @@ public class ImageExtractor {
             IMG.clearMemoryCache();
             return messageFile("#error", "");
         } finally {
-            CacheZipUtils.removeSafCoverCopy(coverCopy);
+            if (pageSource != null) {
+                try { pageSource.close(); } catch (Exception e) { LOG.e(e); }
+            }
         }
     }
 

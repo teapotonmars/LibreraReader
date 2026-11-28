@@ -97,9 +97,7 @@ public class PrefDialogs {
     }
 
     /**
-     * Adds one folder to the library paths. The root, an external SD card and a path already
-     * in the list are each refused with a word on why, so the caller only has to say where to
-     * put the folder it picked.
+     * Adds one local or persisted SAF folder to the library paths.
      *
      * @return true when the list gained the path.
      */
@@ -110,12 +108,12 @@ public class PrefDialogs {
         }
         for (String str : JsonDB.get(BookCSS.get().searchPathsJson)) {
             if (str != null && str.trim().length() != 0 && nPath.equals(str)) {
-                Toast.makeText(a, String.format("[ %s == %s ] %s", nPath, str,
-                        a.getString(R.string.this_directory_is_already_in_the_list)), Toast.LENGTH_LONG).show();
+                Toast.makeText(a, R.string.this_directory_is_already_in_the_list, Toast.LENGTH_LONG).show();
                 return false;
             }
         }
         BookCSS.get().searchPathsJson = JsonDB.add(BookCSS.get().searchPathsJson, nPath);
+        BookCSS.get().save(a);
         return true;
     }
 
@@ -143,9 +141,10 @@ public class PrefDialogs {
             List<String> paths = JsonDB.get(BookCSS.get().searchPathsJson);
             Collections.sort(paths);
             for (final String path : paths) {
-                folders.addView(folderRow(a, folders, path, accent, () -> AlertDialogs.showDialog(a,
-                        a.getString(R.string.remove_library_folder) + "\n\n" + path, a.getString(R.string.remove), () -> {
+                folders.addView(folderRow(a, folders, path, accent, () -> AlertDialogs.showFolderDialog(a,
+                        a.getString(R.string.remove_library_folder), path, a.getString(R.string.remove), () -> {
                             BookCSS.get().searchPathsJson = JsonDB.remove(BookCSS.get().searchPathsJson, path);
+                            com.foobnix.work.SearchAllBooksWorker.deselectRoot(a, path);
                             showFolders[0].run();
                             onChanges.run();
                         }), () -> {
@@ -256,6 +255,28 @@ public class PrefDialogs {
         ((TextView) row.findViewById(R.id.folderName)).setText(namePlace[0]);
         TextView place = row.findViewById(R.id.folderPlace);
         place.setText(namePlace[1]);
+        if (ExtUtils.isExteralSD(path) && ExtUtils.getSafTreePath(path) == null) {
+            TextView name = row.findViewById(R.id.folderName);
+            name.setText(com.foobnix.pdf.info.SafPathLabels.displayName(c, path));
+            com.foobnix.pdf.info.SafPathLabels.refresh(c, path, label -> {
+                name.setText(label);
+                if (row.getParent() != parent) return;
+                // Provider labels arrive independently. Keep the folder rows in display order.
+                java.util.List<View> rows = new java.util.ArrayList<>();
+                for (int i = 0; i < parent.getChildCount(); i++) rows.add(parent.getChildAt(i));
+                rows.sort((a, b) -> {
+                    TextView left = a.findViewById(R.id.folderName);
+                    TextView right = b.findViewById(R.id.folderName);
+                    return left.getText().toString().compareToIgnoreCase(right.getText().toString());
+                });
+                for (int i = 0; i < rows.size(); i++) {
+                    View sorted = rows.get(i);
+                    if (parent.getChildAt(i) == sorted) continue;
+                    parent.removeView(sorted);
+                    parent.addView(sorted, i);
+                }
+            });
+        }
         place.setVisibility(TxtUtils.isEmpty(namePlace[1]) ? View.GONE : View.VISIBLE);
 
         // A folder handed over through the picker that can no longer be read says so; a tap on

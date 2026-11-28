@@ -13,7 +13,6 @@ import androidx.work.WorkManager;
 import com.foobnix.android.utils.JsonDB;
 import com.foobnix.dao2.FileMeta;
 import com.foobnix.model.AppProfile;
-import com.foobnix.pdf.info.io.SearchCore;
 import com.foobnix.pdf.info.model.BookCSS;
 import com.foobnix.ui2.AppDB;
 
@@ -39,11 +38,10 @@ public class SafLibraryScanTest {
 
     @Test public void scanIncludesTheBookThatArrivesWithTheCompletedListing() throws Exception {
         AppProfile.init(context);
-        List<FileMeta> books = new ArrayList<>();
-        SearchCore.searchSaf(books, context, folder("loading-").toString(),
-                Arrays.asList(".epub", ".pdf"), () -> false);
         List<String> names = new ArrayList<>();
-        for (FileMeta book : books) names.add(book.getTitle());
+        for (SafDocuments.Document book : SafDocuments.list(context, folder("loading-"), () -> false)) {
+            names.add(book.name);
+        }
         assertEquals(Arrays.asList("First.epub", "Second.pdf"), names);
     }
 
@@ -55,13 +53,15 @@ public class SafLibraryScanTest {
         String testDb = "test-listing-" + UUID.randomUUID();
         String originalFolders = BookCSS.get().searchPathsJson;
         Uri folder = folder("offline-");
-        String path = DocumentsContract.buildDocumentUriUsingTree(folder, "existing").toString();
+        String path = DocumentsContract.buildDocumentUri(folder.getAuthority(), "existing").toString();
         try {
             db.open(context, testDb);
             FileMeta existing = new FileMeta(path);
             existing.setTitle("A book already in the library");
             existing.setIsSearchBook(true);
             db.saveAll(Collections.singletonList(existing));
+            db.reconcileCompletedScan(Collections.singletonList(existing), Collections.singleton(folder.toString()),
+                    Collections.singletonMap(folder.toString(), Collections.singleton(path)));
             db.getDao().detachAll();
             assertNotNull(db.load(path));
             BookCSS.get().searchPathsJson = JsonDB.set(Collections.singletonList(folder.toString()));
@@ -82,7 +82,7 @@ public class SafLibraryScanTest {
             assertNotNull("Incomplete listing removed the library entry", retained);
             assertEquals(existing.getTitle(), retained.getTitle());
             assertEquals(Boolean.TRUE, retained.getIsSearchBook());
-            // The other folders are still scanned: the offline one only keeps its books
+            // A scan can finish after reconciling other roots while keeping this one.
             assertEquals(WorkInfo.State.SUCCEEDED, state.getState());
         } finally {
             BookCSS.get().searchPathsJson = originalFolders;
