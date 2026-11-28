@@ -924,7 +924,7 @@ public abstract class UIFragment<T> extends Fragment {
 
             @Override public RequestBuilder<?> getPreloadRequestBuilder(FileMeta item) {
                 if (!AppState.get().isShowImages) return null;
-                return IMG.getCoverPageWithEffect(context, item.getPath(), null).priority(Priority.NORMAL);
+                return IMG.getCoverPageWithEffect(context, item, null).priority(Priority.NORMAL);
             }
         };
         PreloadSizeProvider<FileMeta> sizes = new FixedPreloadSizeProvider<>(size, size);
@@ -939,6 +939,9 @@ public abstract class UIFragment<T> extends Fragment {
             return Collections.emptyList();
         FileMeta item = adapter.getItem(position);
         if (item == null || TxtUtils.isEmpty(item.getPath())) return Collections.emptyList();
+        // The cover loader bypasses its caches until a SAF row has a confirmed revision.
+        if (ExtUtils.isExteralSD(item.getPath()) && item.getSafSidecarRevision() == null)
+            return Collections.emptyList();
         return Collections.singletonList(item);
     }
 
