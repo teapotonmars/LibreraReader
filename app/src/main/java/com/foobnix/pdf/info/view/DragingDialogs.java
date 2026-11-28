@@ -1324,7 +1324,7 @@ public class DragingDialogs {
                                                                                  controller.getBookWidth(),
                                                                                  controller.getBookHeight(),
                                                                                  BookCSS.get().fontSizeSp,
-                                                                                 controller.getTitle());
+                                                                                 controller.getTitle(), controller.getBookIdentity());
                                                      } else {
                                                          Toast.makeText(controller.getActivity(),
                                                                         R.string.incorrect_value,
@@ -1352,7 +1352,7 @@ public class DragingDialogs {
                                             controller.getBookWidth(),
                                             controller.getBookHeight(),
                                             BookCSS.get().fontSizeSp,
-                                            controller.getTitle());
+                                            controller.getTitle(), controller.getBookIdentity());
                 }));
                 TxtUtils.underlineTextView(ttsPlayStream);
 
@@ -1984,7 +1984,7 @@ public class DragingDialogs {
                                                     controller.getBookWidth(),
                                                     controller.getBookHeight(),
                                                     BookCSS.get().fontSizeSp,
-                                                    controller.getTitle());
+                                                    controller.getTitle(), controller.getBookIdentity());
                         }
                     }
                 });
@@ -2955,7 +2955,7 @@ public class DragingDialogs {
                 allData.clear();
 
                 final List<AppBookmark> bookmarksByBook =
-                        BookmarksData.get().getBookmarksByBook(controller.getCurrentBook());
+                        BookmarksData.get().getBookmarksByBook(controller.getBookIdentity());
 
                 // The reader's own marks, shown in their own section below the bookmarks and in
                 // the colour and style they were made with
@@ -3136,7 +3136,7 @@ public class DragingDialogs {
                                                                             controller.getBookWidth(),
                                                                             controller.getBookHeight(),
                                                                             BookCSS.get().fontSizeSp,
-                                                                            controller.getTitle());
+                                                                            controller.getTitle(), controller.getBookIdentity());
                                                 } else {
                                                     ExtUtils.openWith(anchor.getContext(), aPath);
                                                 }
@@ -3294,7 +3294,7 @@ public class DragingDialogs {
                     @Override public void onClick(View v) {
                         PageImageState.get().isShowCuttingLine = false;
                         AppSP.get().isCut = false;
-                        AppBook bookSettings = SettingsManager.getBookSettings(controller.getCurrentBook().getPath());
+                        AppBook bookSettings = SettingsManager.getBookSettings(controller.getBookIdentity());
                         boolean wasSplit = bookSettings.sp;
                         bookSettings.sp = false;
                         onRefreshDoc.run();
@@ -4999,7 +4999,7 @@ public class DragingDialogs {
                                              AppSP.get().hypenLang = code;
                                              hypenLang.setText(titleLang);
                                              TxtUtils.underlineTextView(hypenLang);
-                                             FileMeta load = AppDB.get().load(controller.getCurrentBook().getPath());
+                                             FileMeta load = controller.getBookFileMeta();
                                              if (load != null) {
                                                  load.setLang(code);
                                                  AppDB.get().update(load);

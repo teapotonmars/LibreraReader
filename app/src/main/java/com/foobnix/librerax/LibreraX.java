@@ -70,6 +70,7 @@ public class LibreraX {
     public static final String EXTRA_BOOKMARKS = "librera.bookmarks";
     // a JSON array of the book's highlights as Librera keeps them: {t, type, color, text, page, p, rects, cfi}
     public static final String EXTRA_ANNOTATIONS = "librera.annotations";
+    public static final String EXTRA_BOOK_IDENTITY = "librera.bookIdentity";
     // "scroll" for the vertical view, "paged" for the book view
     public static final String EXTRA_VIEW = "librera.view";
     public static final String VIEW_SCROLL = "scroll";
@@ -142,8 +143,13 @@ public class LibreraX {
 
     // percent > 0 opens the book at that place, else where it was left
     public static void open(Context c, Uri uri, float percent, String pageText) {
+        open(c, uri, percent, pageText, null);
+    }
+
+    public static void open(Context c, Uri uri, float percent, String pageText, String identity) {
         final Intent intent = new Intent(c, LibreraXActivity.class);
         intent.setData(uri);
+        if (identity != null) intent.putExtra(EXTRA_BOOK_IDENTITY, identity);
         if (percent > 0f) {
             intent.putExtra(EXTRA_PERCENT, percent);
             intent.putExtra(EXTRA_PAGE_TEXT, pageText);
