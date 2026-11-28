@@ -53,7 +53,7 @@ public class AppData {
 
     public static boolean contains(List<FileMeta> list, String path) {
         for (FileMeta f : list) {
-            if (ExtUtils.getFileName(f.getPath()).equals(ExtUtils.getFileName(path))) {
+            if (com.foobnix.pdf.info.ReadingKey.of(f.getPath()).equals(com.foobnix.pdf.info.ReadingKey.of(path))) {
                 return true;
             }
         }
@@ -212,7 +212,7 @@ public class AppData {
             final Iterator<SimpleMeta> iterator = res.iterator();
             while (iterator.hasNext()) {
                 SimpleMeta it = iterator.next();
-                if (ExtUtils.getFileName(it.getPath()).equals(ExtUtils.getFileName(meta.getPath()))) {
+                if (com.foobnix.pdf.info.ReadingKey.of(it.getPath()).equals(com.foobnix.pdf.info.ReadingKey.of(meta.getPath()))) {
                     iterator.remove();
                     find = true;
                 }
@@ -336,8 +336,7 @@ public class AppData {
                 s = new SimpleMeta(file, s.time);
             }
 
-            if (new File(s.getPath()).isFile() || Clouds.isCloudFile(s.getPath())
-                    || ExtUtils.isExteralSD(s.getPath())) {
+            if (ExtUtils.isAvailableBookSource(s.getPath()) || Clouds.isCloudFile(s.getPath())) {
                 // one book kept both ways - by its document uri and by its path - is listed once,
                 // the way this app can open it now
                 String key = ExtUtils.getBookKey(s.getPath());
@@ -484,7 +483,7 @@ public class AppData {
                 path = file;
             }
 
-            if (!ExtUtils.isExteralSD(path) && !new File(path).isFile()) {
+            if (!ExtUtils.isAvailableBookSource(path)) {
                 LOG.d("getAllRecent can't find file", path);
                 continue;
             }
@@ -550,4 +549,3 @@ public class AppData {
     }
 
 }
-

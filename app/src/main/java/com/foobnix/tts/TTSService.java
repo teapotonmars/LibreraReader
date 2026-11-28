@@ -90,6 +90,7 @@ import java.util.concurrent.Executors;
 
 @TargetApi(Build.VERSION_CODES.O) public class TTSService extends MediaBrowserServiceCompat {
     public static final String EXTRA_PATH = "EXTRA_PATH";
+    public static final String EXTRA_BOOK_IDENTITY = "EXTRA_BOOK_IDENTITY";
     public static final String EXTRA_ANCHOR = "EXTRA_ANCHOR";
     public static final String EXTRA_ANCHOR_OCCURRENCE = "EXTRA_ANCHOR_OCCURRENCE";
     public static final String EXTRA_INT = "INT";
@@ -109,6 +110,8 @@ import java.util.concurrent.Executors;
 
     private static volatile MediaSessionCompat sessionRef;
     private static volatile TTSService serviceRef;
+    volatile String activeBookPath;
+    volatile String activeBookIdentity;
 
     public static void abandonAudioFocusCompat() {
         final TTSService service = serviceRef;
@@ -324,9 +327,9 @@ import java.util.concurrent.Executors;
         } else {
             if (controller != null) {
                 TTSService.playBookPage(controller.getCurentPageFirst1() - 1, controller.getPageCount(),
-                        controller.getCurrentBook().getPath(), "",
+                        controller.getCurrentBook().getPath(), "", 0,
                         controller.getBookWidth(), controller.getBookHeight(), BookCSS.get().fontSizeSp,
-                        controller.getTitle());
+                        controller.getTitle(), controller.getBookIdentity());
             }
         }
     }
@@ -334,7 +337,12 @@ import java.util.concurrent.Executors;
     @TargetApi(26)
     public static void playBookPage(int page, int pageCount, String path, String anchor, int width, int height,
                                     int fontSize, String title) {
-        playBookPage(page, pageCount, path, anchor, 0, width, height, fontSize, title);
+        playBookPage(page, pageCount, path, anchor, 0, width, height, fontSize, title, path != null && path.equals(AppSP.get().lastBookPath) ? bookIdentity() : path);
+    }
+
+    public static void playBookPage(int page, int pageCount, String path, String anchor, int width, int height,
+                                    int fontSize, String title, String identity) {
+        playBookPage(page, pageCount, path, anchor, 0, width, height, fontSize, title, identity);
     }
 
     /**
@@ -344,7 +352,7 @@ import java.util.concurrent.Executors;
      */
     @TargetApi(26)
     public static void playBookPage(int page, int pageCount, String path, String anchor, int occurrence, int width,
-                                    int height, int fontSize, String title) {
+                                    int height, int fontSize, String title, String identity) {
         LOG.d(TAG, "playBookPage1", page, path, width, height);
 
         TTSEngine.get()
@@ -359,7 +367,7 @@ import java.util.concurrent.Executors;
         // A service not running yet reloads these from the saved copy as it starts
         AppSP.get().save();
 
-        Intent intent = playBookIntent(page, path, anchor);
+        Intent intent = playBookIntent(page, path, anchor, identity);
         intent.putExtra(EXTRA_ANCHOR_OCCURRENCE, occurrence);
 
         try {
@@ -373,11 +381,12 @@ import java.util.concurrent.Executors;
         }
     }
 
-    private static Intent playBookIntent(int page, String path, String anchor) {
+    private static Intent playBookIntent(int page, String path, String anchor, String identity) {
         Intent intent = new Intent(LibreraApp.context, TTSService.class);
         intent.setAction(TTSService.ACTION_PLAY_CURRENT_PAGE);
         intent.putExtra(EXTRA_INT, page);
         intent.putExtra(EXTRA_PATH, path);
+        intent.putExtra(EXTRA_BOOK_IDENTITY, identity);
         intent.putExtra(EXTRA_ANCHOR, anchor);
         return intent;
     }
@@ -440,7 +449,7 @@ import java.util.concurrent.Executors;
                         if (AppState.get().isFastBookmarkByTTS) {
                             if (isPlaying) {
                                 TTSEngine.get()
-                                         .fastTTSBookmakr(getBaseContext(), AppSP.get().lastBookPath,
+                                         .fastTTSBookmakr(getBaseContext(), bookIdentity(),
                                                  AppSP.get().lastBookPage + 1, AppSP.get().lastBookPageCount);
                             } else {
                                 playPage("", AppSP.get().lastBookPage, null);
@@ -471,6 +480,9 @@ import java.util.concurrent.Executors;
                 if (TxtUtils.isNotEmpty(mediaId) && !mediaId.equals(AppSP.get().lastBookPath)) {
                     // Switching books: start the newly chosen one from its saved position.
                     AppSP.get().lastBookPath = mediaId;
+                    activeBookPath = mediaId;
+                    activeBookIdentity = mediaId;
+                    AppSP.get().lastBookOriginalUri = null;
                     // Resume where the book was left off. The position is stored in AppBook as a
                     // fraction, so it needs the page count from the library metadata to resolve.
                     int page = 0;
@@ -891,6 +903,11 @@ import java.util.concurrent.Executors;
 
             int pageNumber = intent.getIntExtra(EXTRA_INT, -1);
             AppSP.get().lastBookPath = intent.getStringExtra(EXTRA_PATH);
+            activeBookPath = AppSP.get().lastBookPath;
+            activeBookIdentity = intent.getStringExtra(EXTRA_BOOK_IDENTITY);
+            if (activeBookIdentity == null) activeBookIdentity = activeBookPath;
+            AppSP.get().lastBookOriginalUri = activeBookIdentity != null
+                    && activeBookIdentity.startsWith("content://") ? activeBookIdentity : null;
             String anchor = intent.getStringExtra(EXTRA_ANCHOR);
             anchorOccurrence = intent.getIntExtra(EXTRA_ANCHOR_OCCURRENCE, 0);
 
@@ -915,6 +932,25 @@ import java.util.concurrent.Executors;
         updatePlaybackState();
         EventBus.getDefault()
                 .post(new TtsStatus());
+    }
+
+    static String bookIdentity() {
+        TTSService live = serviceRef;
+        if (live != null && live.activeBookIdentity != null) return live.activeBookIdentity;
+        String originalUri = AppSP.get().lastBookOriginalUri;
+        return originalUri != null && !originalUri.isEmpty() ? originalUri : AppSP.get().lastBookPath;
+    }
+
+    static String originalUriForPath(String physicalPath) {
+        TTSService live = serviceRef;
+        if (live != null && live.activeBookPath != null) {
+            return physicalPath != null && physicalPath.equals(live.activeBookPath)
+                    && live.activeBookIdentity != null
+                    && live.activeBookIdentity.startsWith("content://")
+                    ? live.activeBookIdentity : null;
+        }
+        return physicalPath != null && physicalPath.equals(AppSP.get().lastBookPath)
+                ? AppSP.get().lastBookOriginalUri : null;
     }
 
     public CodecDocument getDC() {
@@ -1445,13 +1481,14 @@ import java.util.concurrent.Executors;
                 .post(new TtsStatus());
 
         TTSNotification.showLast();
+        final String progressIdentity = bookIdentity();
 
         new Thread(() -> {
             try {
                 Thread.sleep(500);
             } catch (InterruptedException e) {
             }
-            AppBook load = SharedBooks.load(AppSP.get().lastBookPath);
+            AppBook load = SharedBooks.load(progressIdentity);
             load.currentPageChanged(pageNumber + 1, AppSP.get().lastBookPageCount);
 
             SharedBooks.saveNow(load);

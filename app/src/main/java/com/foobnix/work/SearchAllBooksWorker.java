@@ -3,22 +3,25 @@ package com.foobnix.work;
 import static com.foobnix.pdf.info.AppsConfig.SEARCH_FRAGMENT_WORKER_NAME;
 import static com.foobnix.pdf.info.AppsConfig.WORKER_POLICY;
 
+import org.ebookdroid.BookType;
+import androidx.core.util.Pair;
 import android.content.Context;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 
 import androidx.annotation.NonNull;
-import androidx.core.util.Pair;
 import androidx.work.Data;
 import androidx.work.OneTimeWorkRequest;
 import androidx.work.WorkManager;
 import androidx.work.WorkerParameters;
 
-import com.foobnix.android.utils.JsonDB;
+import com.foobnix.android.utils.IO;
 import com.foobnix.android.utils.LOG;
 import com.foobnix.android.utils.TxtUtils;
 import com.foobnix.dao2.FileMeta;
 import com.foobnix.ext.CacheZipUtils;
+import com.foobnix.ext.CalirbeExtractor;
 import com.foobnix.ext.EbookMeta;
 import com.foobnix.mobi.parser.IOUtils;
 import com.foobnix.model.AppData;
@@ -29,52 +32,44 @@ import com.foobnix.model.SimpleMeta;
 import com.foobnix.model.Tags2;
 import com.foobnix.pdf.info.Clouds;
 import com.foobnix.pdf.info.ExtUtils;
-import com.foobnix.pdf.info.IMG;
 import com.foobnix.pdf.info.Prefs;
-import com.foobnix.pdf.info.io.SearchCore;
+import com.foobnix.pdf.info.SafDocumentIdentity;
+import com.foobnix.pdf.info.SafOpfRegistry;
+import com.foobnix.pdf.info.SafStateStore;
 import com.foobnix.pdf.info.model.BookCSS;
 import com.foobnix.sys.ImageExtractor;
-import com.foobnix.sys.TempHolder;
 import com.foobnix.ui2.AppDB;
 import com.foobnix.ui2.FileMetaCore;
 
-import org.ebookdroid.BookType;
 import org.ebookdroid.common.settings.books.SharedBooks;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Set;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CompletionService;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorCompletionService;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.ListIterator;
 import java.util.Map;
+import java.util.Set;
 
 
 public class SearchAllBooksWorker extends MessageWorker {
 
     Handler handler;
     List<FileMeta> itemsMeta;
-    private volatile int metaDone;
-    private volatile int metaTotal;
-
-    /** Books read since the last save: saved in batches, so a killed scan keeps what it read. */
-    private static final int SAVE_EVERY_BOOKS = 50;
-    private static final long SAVE_EVERY_MS = 2000;
+    private long scanGeneration;
     private static final String KEY_RESUME = "resume";
+    private static volatile boolean startedInThisProcess;
+    private LibraryScanResume resumeState;
+    private boolean resuming;
+    private Set<String> skippedBooks = java.util.Collections.emptySet();
+    private final java.util.concurrent.atomic.AtomicInteger metadataRead = new java.util.concurrent.atomic.AtomicInteger();
+    private volatile int metadataTotal;
+    private static final Object NATIVE_LOCK = new Object();
+
 
     public SearchAllBooksWorker(@NonNull Context context, @NonNull WorkerParameters workerParams) {
         super(context, workerParams);
@@ -82,466 +77,341 @@ public class SearchAllBooksWorker extends MessageWorker {
 
     }
 
-    /** A scan was started in this process: what the resume file says is about that one. */
-    private static volatile boolean startedInThisProcess;
+    public static boolean canResume(Context context) {
+        return !startedInThisProcess && LibraryScanResume.read(context).isFor(AppProfile.getCurrent());
+    }
+
+    public static void resume(Context context) {
+        startedInThisProcess = true;
+        Context app = context.getApplicationContext();
+        ScanOwnership.request(() -> enqueue(app, true));
+    }
 
     public static void run(Context context) {
         startedInThisProcess = true;
+        Context app = context.getApplicationContext();
+        ScanOwnership.request(() -> enqueue(app, false));
+    }
 
-        OneTimeWorkRequest workRequest = new OneTimeWorkRequest
-                .Builder(SearchAllBooksWorker.class).build();
+    private static void enqueue(Context context, boolean resume) {
+        startedInThisProcess = true;
+
+
+        long generation = ScanOwnership.claim();
+        OneTimeWorkRequest workRequest = new OneTimeWorkRequest.Builder(SearchAllBooksWorker.class)
+                .setInputData(new Data.Builder().putLong(ScanOwnership.GENERATION, generation).putBoolean(KEY_RESUME, resume).build())
+                .build();
 
         WorkManager.getInstance(context)
                 .enqueueUniqueWork(SEARCH_FRAGMENT_WORKER_NAME, WORKER_POLICY, workRequest);
     }
 
-
-    /**
-     * The last scan of this profile, started before the app was last killed, did not finish. Not
-     * the "search was not complete" flag: when the system stops the work before it kills the app -
-     * the app swiped away on Samsung - the scan ends as cancelled and clears that flag.
-     */
-    public static boolean canResume(Context context) {
-        return !startedInThisProcess && LibraryScanResume.read(context).isFor(AppProfile.getCurrent());
-    }
-
-    /** Carries on with the stopped scan: the books it had read are not read again. */
-    public static void resume(Context context) {
-        startedInThisProcess = true;
-        OneTimeWorkRequest workRequest = new OneTimeWorkRequest.Builder(SearchAllBooksWorker.class)
-                .setInputData(new Data.Builder().putBoolean(KEY_RESUME, true).build())
-                .build();
-        WorkManager.getInstance(context).enqueueUniqueWork(SEARCH_FRAGMENT_WORKER_NAME, WORKER_POLICY, workRequest);
-    }
-
-    /** Takes out of the paths to remove every book of a folder that was not listed in full. */
-    private static void removeUnlisted(Set<String> paths, List<String> unlisted) {
-        if (unlisted.isEmpty()) {
-            return;
+    static Set<String> selectedRoots() {
+        Set<String> roots = new HashSet<>();
+        for (String path : AppProfile.libraryFolders()) {
+            if (path == null || path.trim().isEmpty()) continue;
+            roots.add(ExtUtils.isExteralSD(path) ? path : new File(path).getPath());
         }
-        for (java.util.Iterator<String> it = paths.iterator(); it.hasNext(); ) {
-            final String path = it.next();
-            for (String folder : unlisted) {
-                if (SearchCore.isInSafFolder(path, folder)) {
-                    it.remove();
-                    break;
-                }
-            }
-        }
+        return roots;
     }
 
-    public boolean doWorkInner() {
-        LOG.d("worker-starts","SearchAllBooksWorker");
+    /** Explicit removal also clears membership from older local scans that never recorded it. */
+    public static void deselectRoot(Context context, String removedRoot) {
+        Context app = context.getApplicationContext();
+        Set<String> selected = selectedRoots();
+        String root = ExtUtils.isExteralSD(removedRoot)
+                ? removedRoot : new File(removedRoot).getPath();
+        ScanOwnership.request(() -> {
+            IO.writeObjSync(AppProfile.syncCSS, BookCSS.get());
+            long owner = ScanOwnership.claim();
+            ScanOwnership.write(owner, () -> false, () -> AppDB.get().reconcileDeselectedRoots(
+                    selected, java.util.Collections.singleton(root)));
+            enqueue(app, false);
+        });
+    }
+
+    static boolean reconcileSelection(long owner, java.util.function.BooleanSupplier stopped) {
+        return ScanOwnership.write(owner, stopped, () -> AppDB.get().reconcileDeselectedRoots(
+                selectedRoots(), java.util.Collections.emptySet()));
+    }
+
+
+    @Override protected boolean publishCompletion(Runnable action) {
+        return ScanOwnership.write(scanGeneration, this::isStopped, action);
+    }
+
+    @Override protected boolean reportsOwnCompletion() { return true; }
+
+    @Override protected boolean publishFailure(Runnable action) {
+        return ScanOwnership.write(scanGeneration, () -> false, action);
+    }
+
+    public boolean doWorkInner() throws IOException, InterruptedException {
+        AppProfile.init(getApplicationContext());
+        scanGeneration = ScanOwnership.adopt(
+                getInputData().getLong(ScanOwnership.GENERATION, 0));
+        if (!reconcileSelection(scanGeneration, this::isStopped)) return false;
         String errorID = AppProfile.getCurrent();
         Prefs.get().put(errorID, 0);
-        final LibraryScanResume resume = LibraryScanResume.read(getApplicationContext());
-        final String workId = getId().toString();
-        // Run again by WorkManager after the system stopped it, or resumed by the library screen
-        final boolean isResume = resume.isFor(errorID)
-                && (workId.equals(resume.workId) || getInputData().getBoolean(KEY_RESUME, false));
-        // The books the stopped run of this scan had already read, by path
-        final Map<String, FileMeta> alreadyRead = new HashMap<>();
-        // Every book in the library when this scan carries on, by path
-        final Set<String> inLibrary = new java.util.HashSet<>();
-        Set<String> skip = Collections.emptySet();
         try {
-            // First: in a process WorkManager started with no screen open the profile is not
-            // read yet, and Tags2.migration() failed on its null folders
-            AppProfile.init(getApplicationContext());
             Tags2.migration();
-            itemsMeta = new LinkedList<FileMeta>();
-
-            if (isResume) {
-                for (FileMeta m : AppDB.get().getAll()) {
-                    inLibrary.add(m.getPath());
-                    final Integer state = m.getState();
-                    if (state != null && state == FileMetaCore.STATE_FULL) {
-                        alreadyRead.put(m.getPath(), m);
-                    }
+            if (!ScanOwnership.write(scanGeneration, this::isStopped, () -> {
+                resumeState = LibraryScanResume.read(getApplicationContext());
+                String id = getId().toString();
+                if (resumeState.isFor(errorID) && (id.equals(resumeState.workId) || getInputData().getBoolean(KEY_RESUME, false))) {
+                    resuming = true;
+                    skippedBooks = resumeState.carryOn(resumeState.workId);
+                } else {
+                    resumeState.start(id, errorID);
                 }
-                LOG.d("SearchAllBooksWorker", "resume", alreadyRead.size(), "stopped on", resume.current);
-                skip = resume.carryOn(workId);
-                LOG.d("SearchAllBooksWorker", "resume skip", skip);
-            }
-
+            })) return false;
+            if (!ScanOwnership.write(scanGeneration, this::isStopped,
+                    AppDB.get()::migrateAllSafRows)) return false;
             ImageExtractor.clearErrors();
-            if (!isResume) {
-                // Covers of the books already read stay right: kept when the scan carries on
-                IMG.clearDiscCache();
-            }
-
-            handler.post(new Runnable() {
-                @Override
-                public void run() {
-                    IMG.clearMemoryCache();
-                }
-            });
-
-
-            // A scan that carries on keeps the library: WorkManager starts a killed scan again
-            // when the app starts, and the app cancels it at once - a run that emptied the table
-            // first lost every book read so far. A scan from the beginning empties it only once
-            // every folder is listed, below, and keeps the books of a folder it could not list
-            if (!isResume) {
-                resume.start(workId, errorID);
-            }
-            // Added folders whose provider did not list them in full: offline, the permission
-            // lost, or still fetching. Their books are not gone, and stay in the library.
-            final List<String> unlisted = new ArrayList<>();
-
-
-            itemsMeta.clear();
-
+            itemsMeta = java.util.Collections.synchronizedList(new LinkedList<>());
+            SafOpfRegistry.restore(getApplicationContext());
+            Map<String, SafOpfRegistry.Entry> sidecars = new HashMap<>();
+            Map<String, FileMeta> before = new HashMap<>();
+            for (FileMeta row : AppDB.get().scanSnapshot()) before.put(row.getPath(), row);
+            Set<String> completedRoots = new HashSet<>();
+            Set<String> incompleteLocal = new HashSet<>();
+            Map<String, Set<String>> safMembership = new HashMap<>();
             handler.post(timer);
-            LOG.d("SearchAllBooksWorker","searchPaths-all", 3, BookCSS.get().searchPathsJson);
-            for (final String path : AppProfile.libraryFolders()) {
-                if (path == null) {
-                    continue;
-                }
+            for (String path : AppProfile.libraryFolders()) {
+                if (path == null || path.trim().isEmpty()) continue;
+                try {
                 if (ExtUtils.isExteralSD(path)) {
-                    LOG.d("Search in storage: " + path);
-                    if (!SearchCore.searchSaf(itemsMeta, getApplicationContext(), path, ExtUtils.seachExts, this::isStopped)) {
-                        LOG.d("SearchAllBooksWorker", "not listed in full, its books are kept", path);
-                        unlisted.add(path);
+                    List<FileMeta> fromRoot = new ArrayList<>();
+                    try {
+                    SafDiscovery.collect(getApplicationContext(), Uri.parse(path), fromRoot,
+                            sidecars, this::isStopped);
+                    } finally { itemsMeta.addAll(fromRoot); }
+                    Set<String> paths = new HashSet<>();
+                    for (FileMeta row : fromRoot) paths.add(row.getPath());
+                    safMembership.put(path, paths);
+                    completedRoots.add(path);
+                } else {
+                    File root = new File(path);
+                    List<FileMeta> fromRoot = new ArrayList<>();
+                    try {
+                        LocalDiscovery.collectPartial(root, ExtUtils.seachExts, fromRoot,
+                                () -> !ScanOwnership.isCurrent(scanGeneration, this::isStopped), File::listFiles, incompleteLocal);
+                    } catch (IOException incomplete) {
+                        itemsMeta.addAll(fromRoot);
+                        throw incomplete;
                     }
-                    if (isStopped()) {
-                        return false;
-                    }
-                    continue;
+                    itemsMeta.addAll(fromRoot);
+                    Set<String> paths = new HashSet<>();
+                    for (FileMeta row : fromRoot) paths.add(row.getPath());
+                    safMembership.put(root.getPath(), paths);
+                    completedRoots.add(root.getPath());
                 }
-                final File root = new File(path);
-                if (root.isDirectory()) {
-                    LOG.d("Search in: " + root.getPath());
-                    SearchCore.search(itemsMeta, root, ExtUtils.seachExts);
-                    if (isStopped()) {
-                        return false;
-                    }
+                } catch (IOException | RuntimeException unavailable) {
+                    if (!ScanOwnership.isCurrent(scanGeneration, this::isStopped)) return false;
+                    LOG.e(unavailable);
+                    // No completed-root entry: preserve its previous membership.
                 }
             }
-            if (itemsMeta.isEmpty() && unlisted.isEmpty()) {
+            if (!ScanOwnership.isCurrent(scanGeneration, this::isStopped)) return false;
+            if (completedRoots.containsAll(selectedRoots()) && incompleteLocal.isEmpty()
+                    && itemsMeta.isEmpty() && !selectedRoots().isEmpty()) {
                 File downloadsDir = AppSP.get().getTempDownloadBooks(getApplicationContext());
-                downloadsDir.mkdirs();
-
+                if (!downloadsDir.isDirectory() && !downloadsDir.mkdirs()) {
+                    throw new IOException("Cannot create sample-book directory");
+                }
                 try {
                     String[] books = getApplicationContext().getAssets().list("books");
-                    for(String book:books) {
+                    if (books != null) for (String book : books) {
                         File outFile = new File(downloadsDir, book);
-                        FileOutputStream out = new FileOutputStream(outFile);
-                        IOUtils.copyClose(getApplicationContext().getAssets().open("books/"+book), out);
-                        LOG.d("copyBook", book,outFile );
-                    }
-                }catch (Exception e){
-                    LOG.e(e);
-                }
-
-                SearchCore.search(itemsMeta, downloadsDir, ExtUtils.seachExts);
-            }
-
-            for (FileMeta meta : itemsMeta) {
-                meta.setIsSearchBook(true);
-            }
-
-            final List<SimpleMeta> allExcluded = AppData.get().getAllExcluded();
-
-            if (TxtUtils.isListNotEmpty(allExcluded)) {
-                for (FileMeta meta : itemsMeta) {
-                    if (isStopped()) {
-                        return false;
-                    }
-                    if (allExcluded.contains(SimpleMeta.SyncSimpleMeta(meta.getPath()))) {
-                        meta.setIsSearchBook(false);
-                    }
-                }
-            }
-
-            final List<FileMeta> allSyncBooks = AppData.get().getAllSyncBooks();
-            if (TxtUtils.isListNotEmpty(allSyncBooks)) {
-                for (FileMeta meta : itemsMeta) {
-                    for (FileMeta sync : allSyncBooks) {
-                        if (isStopped()) {
-                            return false;
-                        }
-                        if (meta.getTitle().equals(sync.getTitle()) && !meta.getPath().equals(sync.getPath())) {
-                            meta.setIsSearchBook(false);
-                            LOG.d("Worker", "remove-dublicate", meta.getPath());
+                        try (FileOutputStream out = new FileOutputStream(outFile)) {
+                            IOUtils.copyClose(getApplicationContext().getAssets().open("books/" + book), out);
                         }
                     }
-
-                }
+                } catch (Exception failure) { LOG.e(failure); }
+                LocalDiscovery.collect(downloadsDir, ExtUtils.seachExts, itemsMeta, this::isStopped);
             }
-
-
-            itemsMeta.addAll(AppData.get().getAllFavoriteFiles(false));
-            itemsMeta.addAll(AppData.get().getAllFavoriteFolders());
-
-
-            if (isResume) {
-                // A book the stopped run read, and that has not changed since, is not read again
-                int kept = 0;
-                for (ListIterator<FileMeta> it = itemsMeta.listIterator(); it.hasNext(); ) {
-                    final FileMeta meta = it.next();
-                    final FileMeta read = alreadyRead.get(meta.getPath());
-                    if (read == null) {
-                        continue;
-                    }
-                    final long size;
-                    final long date;
-                    if (ExtUtils.isExteralSD(meta.getPath())) {
-                        // The walk that found it filled these in from the provider's answer
-                        size = meta.getSize() != null ? meta.getSize() : -1;
-                        date = meta.getDate() != null ? meta.getDate() : -1;
-                    } else {
-                        final File file = new File(meta.getPath());
-                        size = file.length();
-                        date = file.lastModified();
-                    }
-                    if (read.getSize() != null && read.getSize() == size && read.getDate() != null && read.getDate() == date) {
-                        read.setIsSearchBook(meta.getIsSearchBook());
-                        it.set(read);
-                        kept++;
-                    }
-                }
-                alreadyRead.clear();
-                // What the walk no longer finds goes, as a scan from the beginning drops it
-                for (FileMeta meta : itemsMeta) {
-                    inLibrary.remove(meta.getPath());
-                }
-                removeUnlisted(inLibrary, unlisted);
-                AppDB.get().deleteByPaths(inLibrary);
-                LOG.d("SearchAllBooksWorker", "resume kept", kept, "of", itemsMeta.size(), "gone", inLibrary.size());
-                inLibrary.clear();
-            } else if (unlisted.isEmpty()) {
-                AppDB.get().deleteAllData();
-            } else {
-                final Set<String> gone = new java.util.HashSet<>();
-                for (FileMeta m : AppDB.get().getAll()) {
-                    gone.add(m.getPath());
-                }
-                removeUnlisted(gone, unlisted);
-                AppDB.get().deleteByPaths(gone);
-                LOG.d("SearchAllBooksWorker", "kept the books of", unlisted);
-            }
-
-            AppDB.get().saveAll(itemsMeta);
-
-            handler.removeCallbacks(timer);
-
-            sendFinishMessage();
-
-            metaDone = 0;
-            metaTotal = itemsMeta.size();
-            handler.post(refreshTimer);
-
-            for (FileMeta meta : itemsMeta) {
-                if (isStopped()) {
-                    return false;
-                }
-                // A book on added storage has no file to measure; the walk that found it filled
-                // these in from the provider's own answer.
-                if (ExtUtils.isExteralSD(meta.getPath())) {
-                    continue;
-                }
-                final Integer state = meta.getState();
-                if (state != null && state == FileMetaCore.STATE_FULL) {
-                    continue;
-                }
-                File file = new File(meta.getPath());
-                FileMetaCore.get().upadteBasicMeta(meta, file);
-            }
-
-            AppDB.get().updateAll(itemsMeta);
-            sendFinishMessage();
-
-
-            if (!readFullMeta(resume, skip)) {
-                return false;
-            }
-            // Every book is read: the library is shown as it is while the rest finishes
-            handler.removeCallbacks(refreshTimer);
-            sendFinishMessage();
-
-            SharedBooks.updateProgress(itemsMeta, true, -1);
-            AppDB.get().updateAll(itemsMeta);
-
-
+            Map<String, FileMeta> unique = new java.util.LinkedHashMap<>();
+            for (FileMeta row : itemsMeta) unique.putIfAbsent(row.getPath(), row);
             itemsMeta.clear();
-
-            handler.removeCallbacks(refreshTimer);
-            sendFinishMessage();
-            CacheZipUtils.CacheDir.ZipService.removeCacheContent();
-
-            if (isStopped()) {
-                return false;
-            }
-
-            Clouds.get().syncronizeGet();
-
-            if (isStopped()) {
-                return false;
-            }
-
-            //TagData.restoreTags();
-            Tags2.updateTagsDB();
-
-
-            List<FileMeta> allNone = AppDB.get().getAllByState(FileMetaCore.STATE_NONE);
-            for (FileMeta m : allNone) {
-                if (isStopped()) {
-                    return false;
+            itemsMeta.addAll(unique.values());
+            List<SimpleMeta> excluded = AppData.get().getAllExcluded();
+            List<FileMeta> synced = AppData.get().getAllSyncBooks();
+            if (!ScanMembership.apply(itemsMeta, excluded, synced, this::isStopped)) return false;
+            if (!ScanOwnership.write(scanGeneration, this::isStopped, () -> {
+                updateCompletedSidecars(getApplicationContext(), itemsMeta, sidecars);
+                AppDB.get().reconcileCompletedScan(itemsMeta, completedRoots, safMembership, incompleteLocal);
+            })) return false;
+            if (!ScanOwnership.write(scanGeneration, this::isStopped, () -> {
+                Set<String> retained = new HashSet<>();
+                for (FileMeta row : AppDB.get().scanSnapshot()) retained.add(row.getPath());
+                SafStateStore.get(getApplicationContext(), "SafSidecars").retain(retained);
+            })) return false;
+            handler.removeCallbacks(timer);
+            if (!ScanOwnership.isCurrent(scanGeneration, this::isStopped)) return false;
+            metadataTotal = itemsMeta.size();
+            handler.post(refreshTimer);
+            try (ScanMetadataQueue<Boolean> reads = new ScanMetadataQueue<>(getApplicationContext(),
+                    () -> !ScanOwnership.isCurrent(scanGeneration, this::isStopped))) {
+                ScanMetadataQueue.Receiver<Boolean> published = success -> {
+                    if (!success) throw new IOException("Library scan replaced");
+                    metadataRead.incrementAndGet();
+                };
+                for (FileMeta found : itemsMeta) {
+                    reads.submit(isNativeFormat(found.getPath()), () -> {
+                        if (isStopped()) return false;
+                        FileMeta baseline = before.get(found.getPath());
+                        if (resuming && baseline != null && Integer.valueOf(FileMetaCore.STATE_FULL).equals(baseline.getState()))
+                            return true;
+                        if (baseline == null) {
+                            baseline = new FileMeta(found.getPath());
+                            baseline.setTitle(found.getTitle());
+                            if (ExtUtils.isExteralSD(found.getPath()))
+                                baseline.setState(FileMetaCore.STATE_BASIC);
+                            com.foobnix.model.AppBook progress = SharedBooks.load(found.getPath());
+                            if (!ScanOwnership.write(scanGeneration, this::isStopped,
+                                    () -> AppDB.get().initializeReadingProgress(found.getPath(), progress.p, progress.t)))
+                                return false;
+                        }
+                        if (ExtUtils.isExteralSD(found.getPath()) && baseline.getState() == null)
+                            baseline.setState(FileMetaCore.STATE_BASIC);
+                        if (ExtUtils.isExteralSD(found.getPath())) {
+                            if (!publishSafMetadata(found, baseline, sidecars.get(found.getPath()),
+                                    scanGeneration, this::isStopped)) return false;
+                        } else if (!publishLocalMetadata(found, baseline,
+                                scanGeneration, this::isStopped)) return false;
+                        return true;
+                    }, published);
                 }
-                LOG.d("BooksService-createMetaIfNeedSafe-service", m.getTitle(), m.getPath(), m.getTitle());
-                FileMetaCore.createMetaIfNeedSafe(m.getPath(), false);
+                reads.finish(published);
             }
-
-            if (isStopped()) {
-                return false;
-            }
+            itemsMeta.clear();
+            handler.removeCallbacks(refreshTimer);
+            CacheZipUtils.CacheDir.ZipService.removeCacheContent();
+            if (isStopped()) return false;
+            Clouds.get().syncronizeGet();
+            if (isStopped()) return false;
+            Tags2.updateTagsDB();
+            if (isStopped()) return false;
             updateBookAnnotations();
-            resume.delete();
+            return ScanOwnership.write(scanGeneration, this::isStopped, resumeState::delete);
         } finally {
             Prefs.get().remove(errorID, 0);
             handler.removeCallbacksAndMessages(null);
         }
-        return true;
-
-
     }
 
-    /** Native readers one at a time, as before the scan read in more than one thread. */
-    private static final Object NATIVE_LOCK = new Object();
-
-    /**
-     * Reads every book not read yet, in more than one thread: the formats read by native code in
-     * one thread of their own, the formats read in Java - EPUB, FB2, MOBI... and the archives
-     * that hold them - in the others. What is read is saved as it goes.
-     * <p>
-     * Safe beside the reader: native books are read one at a time, the archives are unpacked into
-     * a folder for each thread and not the reader's, a book that fails is left with its file name
-     * and the rest go on, and while a book is open on screen only one Java thread reads.
-     *
-     * @return false when the work was stopped
-     */
-    private boolean readFullMeta(LibraryScanResume resume, Set<String> skip) {
-        final int threads = scanThreads(getApplicationContext());
-        final File unzipRoot = new File(CacheZipUtils.CacheDir.parent, "ZipScan");
-        final ExecutorService serial = Executors.newSingleThreadExecutor(scanThreadFactory("scan-native", 0));
-        final ExecutorService parallel = Executors.newFixedThreadPool(threads - 1, scanThreadFactory("scan-java", 1));
-        // Both lanes hand what they read to the one queue, taken as it comes
-        final BlockingQueue<Future<FileMeta>> finished = new LinkedBlockingQueue<>();
-        final CompletionService<FileMeta> serialLane = new ExecutorCompletionService<>(serial, finished);
-        final CompletionService<FileMeta> parallelLane = new ExecutorCompletionService<>(parallel, finished);
-        LOG.d("SearchAllBooksWorker", "threads", threads);
-        long start = System.currentTimeMillis();
-        int submitted = 0;
+    boolean publishLocalMetadata(FileMeta found, FileMeta baseline, long owner,
+                                 java.util.function.BooleanSupplier stopped) {
+        FileMeta extracted = new FileMeta(found.getPath());
+        File file = new File(found.getPath());
+        FileMetaCore.get().upadteBasicMeta(extracted, file);
+        boolean extractionSucceeded = false;
         try {
-            for (final FileMeta meta : itemsMeta) {
-                final Integer state = meta.getState();
-                if (state != null && state == FileMetaCore.STATE_FULL) {
-                    metaDone++;
-                    continue;
-                }
-                if (skip.contains(meta.getPath())) {
-                    LOG.d("SearchAllBooksWorker", "skip, the scan stopped on it twice", meta.getPath());
-                    metaDone++;
-                    continue;
-                }
-                final Callable<FileMeta> read = () -> {
-                    final int index = scanThreadIndex();
-                    // While a book is open on screen one Java thread reads; the native one waits,
-                    // as MuPDF takes turns with the pages being drawn
-                    while (index != 1 && TempHolder.isReaderOnScreen && !isStopped()) {
-                        Thread.sleep(300);
-                    }
-                    if (isStopped()) {
-                        return null;
-                    }
-                    resume.begin(meta.getPath());
-                    try {
-                        readFullMeta(meta, new File(unzipRoot, Thread.currentThread().getName()));
-                    } catch (Throwable e) {
-                        // OutOfMemoryError included: this book keeps its file name, the rest go on
-                        LOG.e(e, meta.getPath());
-                    } finally {
-                        resume.end(meta.getPath());
-                    }
-                    return meta;
-                };
-                (isNativeFormat(meta.getPath()) ? serialLane : parallelLane).submit(read);
-                submitted++;
-            }
+            EbookMeta metadata = readTracked(found.getPath(), () -> readLocalMetadata(file));
+            FileMetaCore.get().udpateFullMeta(extracted, metadata);
+            extractionSucceeded = true;
+        } catch (Exception failure) { LOG.e(failure); }
+        boolean completed = extractionSucceeded;
+        return ScanOwnership.write(owner, stopped,
+                () -> AppDB.get().updateScannedMetadata(extracted, baseline, completed));
+    }
 
-            final List<FileMeta> unsaved = new ArrayList<>();
-            long savedAt = System.currentTimeMillis();
-            while (submitted > 0) {
-                if (isStopped()) {
-                    AppDB.get().updateAll(unsaved);
-                    return false;
-                }
-                final Future<FileMeta> next = finished.poll(200, TimeUnit.MILLISECONDS);
-                if (next == null) {
-                    continue;
-                }
-                submitted--;
-                metaDone++;
-                try {
-                    final FileMeta meta = next.get();
-                    if (meta != null) {
-                        unsaved.add(meta);
-                    }
-                } catch (ExecutionException e) {
-                    LOG.e(e);
-                }
-                final long now = System.currentTimeMillis();
-                if (unsaved.size() >= SAVE_EVERY_BOOKS || now - savedAt >= SAVE_EVERY_MS) {
-                    AppDB.get().updateAll(unsaved);
-                    unsaved.clear();
-                    savedAt = now;
-                }
+    boolean publishSafMetadata(FileMeta found, FileMeta baseline, long owner,
+                               java.util.function.BooleanSupplier stopped) {
+        return publishSafMetadata(found, baseline, null, owner, stopped);
+    }
+
+    boolean publishSafMetadata(FileMeta found, FileMeta baseline, SafOpfRegistry.Entry sidecar,
+                               long owner, java.util.function.BooleanSupplier stopped) {
+        FileMeta extracted = new FileMeta(found.getPath());
+        extracted.setTitle(found.getTitle());
+        extracted.setPathTxt(found.getPathTxt());
+        extracted.setSize(found.getSize());
+        extracted.setDate(found.getDate());
+        extracted.setExt(found.getExt());
+        extracted.setState(FileMetaCore.STATE_BASIC);
+        boolean extractionSucceeded = false;
+        try {
+            EbookMeta metadata = readTracked(found.getPath(), () -> readSafMetadataForScan(found, sidecar));
+            FileMetaCore.get().udpateFullMeta(extracted, metadata);
+            if (TxtUtils.isEmpty(extracted.getTitle()) || extracted.getTitle().startsWith("saf_"))
+                extracted.setTitle(found.getTitle());
+            extractionSucceeded = true;
+        } catch (Exception failure) { LOG.e(failure); }
+        boolean completed = extractionSucceeded;
+        return ScanOwnership.write(owner, stopped,
+                () -> AppDB.get().updateScannedMetadata(extracted, baseline, completed));
+    }
+
+    protected EbookMeta readSafMetadataForScan(FileMeta found) throws Exception {
+        return FileMetaCore.get().readProviderMetadata(getApplicationContext(), Uri.parse(found.getPath()),
+                found.getPathTxt(), CacheZipUtils.CacheDir.ZipService);
+    }
+
+    protected EbookMeta readSafMetadataForScan(FileMeta found, SafOpfRegistry.Entry sidecar)
+            throws Exception {
+        if (AppState.get().isUseCalibreOpf
+                && !AppState.get().isShowOnlyOriginalFileNames && sidecar != null) {
+            try (InputStream input = SafDocumentIdentity.openInputStream(
+                    getApplicationContext(), sidecar.opfUri)) {
+                EbookMeta metadata = CalirbeExtractor.getBookMetaInformationFromStream(input,
+                        SafOpfRegistry.coverResolver(getApplicationContext(), sidecar.siblingByLowerName));
+                if (metadata == null || metadata.isExtractionFailed()
+                        || TxtUtils.isEmpty(metadata.getTitle()))
+                    throw new IOException("Calibre sidecar metadata unavailable: " + sidecar.opfUri);
+                metadata.setUnzipPath(found.getPath());
+                return metadata;
             }
-            AppDB.get().updateAll(unsaved);
-            LOG.d("SearchAllBooksWorker", "read full meta", System.currentTimeMillis() - start, "ms");
-            return true;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
+        }
+        return readSafMetadataForScan(found);
+    }
+
+    /** A missing or unreadable discovery cannot certify an empty metadata result. */
+    protected EbookMeta readLocalMetadata(File source) throws IOException {
+        try (java.io.FileInputStream input = new java.io.FileInputStream(source)) {
+            if (input.read() == -1) throw new IOException("Empty book: " + source);
+        }
+        File unzipDir = new File(getApplicationContext().getCacheDir(), "scan-" + java.util.UUID.randomUUID());
+        try {
+            EbookMeta metadata = FileMetaCore.get().getEbookMetaIn(source.getPath(), unzipDir);
+            if (metadata == null || metadata.isExtractionFailed() || TxtUtils.isEmpty(metadata.getTitle()))
+                throw new IOException("Book metadata unavailable: " + source);
+            return metadata;
         } finally {
-            serial.shutdownNow();
-            parallel.shutdownNow();
-            try {
-                serial.awaitTermination(5, TimeUnit.SECONDS);
-                parallel.awaitTermination(5, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            CacheZipUtils.deleteDir(unzipRoot);
+            if (unzipDir.exists()) CacheZipUtils.deleteDir(unzipDir);
         }
     }
 
-    private void readFullMeta(FileMeta meta, File unzipDir) {
-        final String path = meta.getPath();
-        if (ExtUtils.isExteralSD(path)) {
-            synchronized (NATIVE_LOCK) {
-                FileMetaCore.get().udpateFullMetaSaf(getApplicationContext(), meta);
-            }
-            return;
-        }
-        final EbookMeta ebookMeta;
+
+    private EbookMeta readTracked(String path, java.util.concurrent.Callable<EbookMeta> read) throws Exception {
         if (isNativeFormat(path) || isNativeInArchive(path)) {
             synchronized (NATIVE_LOCK) {
-                ebookMeta = FileMetaCore.get().getEbookMetaIn(path, unzipDir);
+                while (com.foobnix.sys.TempHolder.isReaderOnScreen) {
+                    if (isStopped() || Thread.currentThread().isInterrupted())
+                        throw new InterruptedException("Library scan stopped");
+                    Thread.sleep(300);
+                }
+                return readWithResumeMarker(path, read);
             }
-        } else {
-            ebookMeta = FileMetaCore.get().getEbookMetaIn(path, unzipDir);
         }
-        FileMetaCore.get().udpateFullMeta(meta, ebookMeta);
+        return readWithResumeMarker(path, read);
     }
 
-    /**
-     * Read by native code - MuPDF, DjVu, TIFF, the comics - or a book on added storage, copied out
-     * through its provider: one at a time, in a thread of their own. Everything else is read in
-     * Java with nothing shared between books, several at a time: an archive goes with them, and
-     * takes its turn with the native ones only if what it holds is one of theirs.
-     */
+    private EbookMeta readWithResumeMarker(String path, java.util.concurrent.Callable<EbookMeta> read) throws Exception {
+        if (skippedBooks.contains(path)) throw new IOException("Repeatedly interrupted while reading " + path);
+        if (resumeState != null && !ScanOwnership.write(scanGeneration, this::isStopped, () -> resumeState.begin(path)))
+            throw new IOException("Scan replaced");
+        try {
+            try {
+                return read.call();
+            } catch (OutOfMemoryError decodingFailure) {
+                throw new IOException("Insufficient memory reading " + path, decodingFailure);
+            }
+        } finally {
+            if (resumeState != null) ScanOwnership.write(scanGeneration, this::isStopped, () -> resumeState.end(path));
+        }
+    }
+
     static boolean isNativeFormat(String path) {
         if (ExtUtils.isExteralSD(path)) {
             return true;
@@ -567,62 +437,25 @@ public class SearchAllBooksWorker extends MessageWorker {
                 || BookType.RTF.is(path) || BookType.ODT.is(path);
     }
 
-    /** 2 to 4 in all: one for the native formats, the rest for the others. */
-    static int scanThreads(Context c) {
-        final android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
-        if (am != null && am.isLowRamDevice()) {
-            return 2;
-        }
-        return Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
-    }
-
-    /** "scan-native-0", "scan-java-1", "scan-java-2"...: the number after the last dash. */
-    private static int scanThreadIndex() {
-        final String name = Thread.currentThread().getName();
-        try {
-            return Integer.parseInt(name.substring(name.lastIndexOf('-') + 1));
-        } catch (Exception e) {
-            return 0;
-        }
-    }
-
-    private static ThreadFactory scanThreadFactory(String name, int first) {
-        final java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger(first);
-        return r -> {
-            Thread t = new Thread(() -> {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                r.run();
-            }, name + "-" + next.getAndIncrement());
-            t.setDaemon(true);
-            return t;
-        };
-    }
-
     public void updateBookAnnotations() {
-
-        if (AppState.get().isDisplayAnnotation) {
-            sendBuildingLibrary();
-            LOG.d("updateBookAnnotations begin");
-            List<FileMeta> itemsMeta = AppDB.get().getAll();
-            for (FileMeta meta : itemsMeta) {
-                if (TxtUtils.isEmpty(meta.getAnnotation())) {
-                    String bookOverview = FileMetaCore.getBookOverview(meta.getPath());
-                    meta.setAnnotation(bookOverview);
-                }
+        if (!AppState.get().isDisplayAnnotation) return;
+        for (FileMeta row : AppDB.get().scanSnapshot()) {
+            if (isStopped()) return;
+            if (TxtUtils.isEmpty(row.getAnnotation())) {
+                String overview = FileMetaCore.getBookOverview(row.getPath());
+                if (!ScanOwnership.write(scanGeneration, this::isStopped,
+                        () -> AppDB.get().updateAnnotationIfMissing(row.getPath(), overview))) return;
             }
-            AppDB.get().updateAll(itemsMeta);
-            sendFinishMessage();
-            LOG.d("updateBookAnnotations end");
         }
-
     }
 
     Runnable timer = new Runnable() {
 
         @Override
         public void run() {
-            LOG.d("timer 2");
-            sendProggressMessage(itemsMeta);
+            if (!ScanOwnership.isCurrent(scanGeneration, SearchAllBooksWorker.this::isStopped)) return;
+            ScanOwnership.tryProgress(scanGeneration, SearchAllBooksWorker.this::isStopped,
+                    () -> sendProggressMessage(itemsMeta));
             handler.postDelayed(timer, 250);
         }
     };
@@ -632,12 +465,25 @@ public class SearchAllBooksWorker extends MessageWorker {
 
         @Override
         public void run() {
-            LOG.d("timer2");
-            final int total = metaTotal;
-            sendBuildingLibrary(total > 0 ? Math.min(100, metaDone * 100 / total) : -1);
+            if (!ScanOwnership.isCurrent(scanGeneration, SearchAllBooksWorker.this::isStopped)) return;
+            ScanOwnership.tryProgress(scanGeneration, SearchAllBooksWorker.this::isStopped,
+                    () -> sendBuildingLibrary(metadataTotal > 0 ? Math.min(100, (int) (100L * metadataRead.get() / metadataTotal)) : -1));
             handler.postDelayed(refreshTimer, 500);
         }
     };
 
+
+    static void updateCompletedSidecars(Context context, List<FileMeta> books,
+                                        Map<String, SafOpfRegistry.Entry> sidecars) {
+        SafOpfRegistry.save(context);
+        Map<String, SafOpfRegistry.Entry> batch = new java.util.LinkedHashMap<>();
+        for (FileMeta book : books) {
+            if (!ExtUtils.isExteralSD(book.getPath())) continue;
+            SafOpfRegistry.Entry entry = sidecars.get(book.getPath());
+            batch.put(book.getPath(), entry);
+            book.setSafSidecarRevision(entry == null ? "" : entry.revision);
+        }
+        SafOpfRegistry.updateAll(batch);
+    }
 
 }

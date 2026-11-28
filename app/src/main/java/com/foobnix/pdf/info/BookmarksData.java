@@ -90,7 +90,7 @@ public class BookmarksData {
         while (iterator.hasNext()) {
             final AppBookmark next = iterator.next();
 
-            if (AppState.get().isShowOnlyAvailabeBooks && !isBookAvailable(next.getPath())) {
+            if (AppState.get().isShowOnlyAvailabeBooks && !ExtUtils.isAvailableBookSource(next.getPath()) && !isBookAvailable(next.getPath())) {
                 iterator.remove();
                 continue;
             }
@@ -208,10 +208,9 @@ public class BookmarksData {
                     appBookmark.file = file;
                     final LinkedJSONObject local = obj.getJSONObject(next);
                     Objects.loadFromJson(appBookmark, local);
-                    // By the name as it was saved, not getPath(): that looks for the synced copy
-                    // on disk, which has the same name, and every bookmark of every book is read
-                    // here each time the bookmarks of one are shown
-                    if (name.equals(ExtUtils.getFileName(MyPath.toAbsolute(appBookmark.path)))) {
+                    String path1 = com.foobnix.pdf.info.ReadingKey.of(path);
+                    String path2 = com.foobnix.pdf.info.ReadingKey.of(appBookmark.getPath());
+                    if (path1.equals(path2)) {
                         appBookmark.path = path;//update path
                         all.add(appBookmark);
                     }

@@ -132,4 +132,46 @@ public class SafFolderQueryTest {
         assertTrue(provider.issued.get(0).isClosed()); assertTrue(provider.unregistered);
     }
 
+    @Test public void replacementDuringBlockedQueryCannotPublishItsListing() throws Exception {
+        long owner = ScanOwnership.claim();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Listing> issued = new AtomicReference<>();
+        AtomicReference<Throwable> result = new AtomicReference<>();
+        AtomicBoolean unobserved = new AtomicBoolean();
+        SafFolderQuery.Source blocked = new SafFolderQuery.Source() {
+            public void observe(Uri uri, ContentObserver observer) {}
+            public void unobserve(ContentObserver observer) { unobserved.set(true); }
+            public Cursor query(Uri uri, String[] columns) {
+                entered.countDown();
+                try { assertTrue(release.await(3, TimeUnit.SECONDS)); }
+                catch (InterruptedException interrupted) { throw new AssertionError(interrupted); }
+                Listing listing = new Listing(false);
+                issued.set(listing);
+                return listing;
+            }
+        };
+        Thread scan = new Thread(() -> {
+            try (Cursor ignored = SafFolderQuery.query(blocked, children, null,
+                    () -> !ScanOwnership.isCurrent(owner, () -> false), 1000)) {
+                result.set(new AssertionError("Obsolete scan accepted a provider listing"));
+            } catch (Throwable outcome) { result.set(outcome); }
+        });
+        scan.start();
+        try {
+            assertTrue(entered.await(3, TimeUnit.SECONDS));
+            ScanOwnership.claim();
+            release.countDown();
+            scan.join(3000);
+            assertFalse(scan.isAlive());
+            assertTrue(result.get() instanceof IOException);
+            assertTrue(issued.get().isClosed());
+            assertTrue(unobserved.get());
+            assertFalse(ScanOwnership.write(owner, () -> false,
+                    () -> fail("Obsolete scan wrote after replacement")));
+        } finally {
+            release.countDown();
+            scan.join(3000);
+        }
+    }
 }
