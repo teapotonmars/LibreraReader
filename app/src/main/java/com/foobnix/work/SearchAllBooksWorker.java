@@ -363,7 +363,7 @@ public class SearchAllBooksWorker extends MessageWorker {
         try (java.io.FileInputStream input = new java.io.FileInputStream(source)) {
             if (input.read() == -1) throw new IOException("Empty book: " + source);
         }
-        EbookMeta metadata = FileMetaCore.get().getEbookMetaForScan(
+        EbookMeta metadata = FileMetaCore.get().readMetadataOrThrow(
                 source.getPath(), CacheZipUtils.CacheDir.ZipService);
         if (!source.isFile() || !source.canRead() || metadata == null
                 || TxtUtils.isEmpty(metadata.getTitle())) {
